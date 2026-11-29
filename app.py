@@ -188,8 +188,8 @@ except Exception:
 # Application Navigation Tabs
 tab1, tab2, tab3 = st.tabs(
     [
-        "📋 Single Patient Diagnostic",
-        "📁 Batch Dataset & ML Benchmark",
+        "📋 Testing the model",
+        "📁 Training of the model",
         "🖼️ Mammography Visual AI",
     ]
 )
