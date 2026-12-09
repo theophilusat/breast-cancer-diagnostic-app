@@ -190,6 +190,7 @@ tab1, tab2, tab3 = st.tabs(
     [
         "📋 Testing the model",
         "📁 Training of the model",
+        "🖼️ Mammography Visual AI",
     ]
 )
 
@@ -996,4 +997,3 @@ with tab3:
                 ax_img_hm.set_title("Lesion Density Overlay")
                 st.pyplot(fig_img_hm)
                 plt.close(fig_img_hm)
-                     
