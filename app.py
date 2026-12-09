@@ -190,7 +190,6 @@ tab1, tab2, tab3 = st.tabs(
     [
         "📋 Testing the model",
         "📁 Training of the model",
-        "🖼️ Mammography Visual AI",
     ]
 )
 
