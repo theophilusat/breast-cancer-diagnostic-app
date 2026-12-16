@@ -274,11 +274,16 @@ with tab1:
             label="⚡ Run Diagnostic Analysis"
         )
 
-    if submit_button:
-        if default_model is None or not feature_cols:
-            st.error(
-                "Pre-trained model artifacts not found. Please upload a dataset in Tab 2 to run evaluations."
-            )
+   if submit_button:
+        active_model = st.session_state.model
+        active_scaler = st.session_state.scaler
+        active_cols = st.session_state.feature_cols
+
+        if active_model is None or not active_cols:
+            msg = "Pre-trained model artifacts not found. Please upload a dataset in Tab 2 to run evaluations."
+            if load_error:
+                msg += f" (Details: {load_error})"
+            st.error(msg)
         else:
             input_dict = {
                 "Age": [age],
@@ -290,7 +295,7 @@ with tab1:
             }
             df_input = pd.DataFrame(input_dict)
 
-            for col in feature_cols:
+            for col in active_cols:
                 if "Breast_" in col:
                     side = col.replace("Breast_", "").strip()
                     df_input[col] = 1 if breast_side == side else 0
@@ -298,13 +303,19 @@ with tab1:
                     quad = col.replace("Breast Quadrant_", "").strip()
                     df_input[col] = 1 if quadrant == quad else 0
 
-            for col in feature_cols:
+            for col in active_cols:
                 if col not in df_input.columns:
                     df_input[col] = 0
 
-            df_input = df_input[feature_cols]
-            prediction = default_model.predict(df_input)[0]
-            probabilities = default_model.predict_proba(df_input)[0]
+            df_input = df_input[active_cols]
+            X_ready = (
+                active_scaler.transform(df_input)
+                if active_scaler is not None
+                else df_input
+            )
+
+            prediction = active_model.predict(X_ready)[0]
+            probabilities = active_model.predict_proba(X_ready)[0]
 
             st.markdown("---")
             st.markdown("### 📊 Diagnostic Output")
