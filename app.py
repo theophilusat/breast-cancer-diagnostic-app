@@ -344,7 +344,7 @@ with tab1:
             )
 
 # =========================================================
-# TAB 2: BATCH DATASET PREDICTION & MODEL COMPARISON
+# TAB 2: Training og the model
 # =========================================================
 with tab2:
     st.markdown("### 📁 Clinical Dataset Benchmark")
