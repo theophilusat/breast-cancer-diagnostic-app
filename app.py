@@ -88,7 +88,7 @@ st.markdown(
     }
     div[data-testid="stForm"] {
         background-color: #ffffff;
-        color: #1e293b;
+        color: #1e293b
         border: 1px solid #e2e8f0;
         border-radius: 16px;
         padding: 2rem;
@@ -138,7 +138,7 @@ st.markdown(
     }
     .stButton>button {
         background: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%);
-        color: #ffffff;
+        color: #green;
         font-weight: 600;
         font-size: 1rem;
         border-radius: 10px;
@@ -181,21 +181,12 @@ def load_assets():
 
 
 try:
-    loaded_model, loaded_scaler, loaded_cols = load_assets()
-    load_error = None
-except Exception as e:
-    loaded_model, loaded_scaler, loaded_cols = None, None, []
-    load_error = str(e)
-
-if "model" not in st.session_state:
-    st.session_state.model = loaded_model
-if "scaler" not in st.session_state:
-    st.session_state.scaler = loaded_scaler
-if "feature_cols" not in st.session_state:
-    st.session_state.feature_cols = loaded_cols
+    default_model, default_scaler, feature_cols = load_assets()
+except Exception:
+    default_model, default_scaler, feature_cols = None, None, []
 
 # Application Navigation Tabs
-tab1, tab2 = st.tabs(
+tab1, tab2, = st.tabs(
     [
         "📋 Testing the model",
         "📁 Training of the model",
@@ -276,15 +267,10 @@ with tab1:
         )
 
     if submit_button:
-        active_model = st.session_state.model
-        active_scaler = st.session_state.scaler
-        active_cols = st.session_state.feature_cols
-
-        if active_model is None or not active_cols:
-            msg = "Pre-trained model artifacts not found. Please upload a dataset in Tab 2 to run evaluations."
-            if load_error:
-                msg += f" (Details: {load_error})"
-            st.error(msg)
+        if default_model is None or not feature_cols:
+            st.error(
+                "Pre-trained model artifacts not found. Please upload a dataset in Tab 2 to run evaluations."
+            )
         else:
             input_dict = {
                 "Age": [age],
@@ -296,7 +282,7 @@ with tab1:
             }
             df_input = pd.DataFrame(input_dict)
 
-            for col in active_cols:
+            for col in feature_cols:
                 if "Breast_" in col:
                     side = col.replace("Breast_", "").strip()
                     df_input[col] = 1 if breast_side == side else 0
@@ -304,19 +290,13 @@ with tab1:
                     quad = col.replace("Breast Quadrant_", "").strip()
                     df_input[col] = 1 if quadrant == quad else 0
 
-            for col in active_cols:
+            for col in feature_cols:
                 if col not in df_input.columns:
                     df_input[col] = 0
 
-            df_input = df_input[active_cols]
-            X_ready = (
-                active_scaler.transform(df_input)
-                if active_scaler is not None
-                else df_input
-            )
-
-            prediction = active_model.predict(X_ready)[0]
-            probabilities = active_model.predict_proba(X_ready)[0]
+            df_input = df_input[feature_cols]
+            prediction = default_model.predict(df_input)[0]
+            probabilities = default_model.predict_proba(df_input)[0]
 
             st.markdown("---")
             st.markdown("### 📊 Diagnostic Output")
@@ -400,12 +380,14 @@ with tab2:
                 "symmetry",
             ]
             columns_lower = [str(c).lower() for c in raw_df.columns]
-
+            
+            # Check how many standard breast cancer feature keywords are present
             keyword_matches = sum(
                 any(kw in col for col in columns_lower)
                 for kw in breast_cancer_keywords
             )
 
+            # Require at least 2 matching breast cancer indicators to pass
             if keyword_matches < 2:
                 st.error(
                     "❌ **Invalid Dataset Error:** This application is strictly restricted to **Breast Cancer datasets only**. "
@@ -417,13 +399,13 @@ with tab2:
             st.success("✅ Valid Breast Cancer Dataset Verified Successfully!")
             st.write("### Dataset Preview:")
             st.dataframe(raw_df.head())
-
             # ---------------------------------------------------------
             # GENERALIZED PREPROCESSING & TARGET SELECTION
             # ---------------------------------------------------------
             proc_df = raw_df.copy()
             proc_df.columns = proc_df.columns.str.strip()
 
+            # Identify candidate target columns
             potential_targets = [
                 c
                 for c in proc_df.columns
@@ -454,6 +436,8 @@ with tab2:
                 with st.spinner(
                     "Processing dataset, training ML models, and generating diagnostic charts..."
                 ):
+
+                    # Drop irrelevant IDs/Metadata dynamically
                     id_like_cols = [
                         c
                         for c in proc_df.columns
@@ -464,6 +448,7 @@ with tab2:
                         columns=id_like_cols, errors="ignore"
                     )
 
+                    # Encode Target Variable securely
                     y_raw = proc_df[target_col].dropna()
                     proc_df = proc_df.loc[y_raw.index]
 
@@ -477,12 +462,20 @@ with tab2:
                         )
                         st.stop()
 
+                    # Extract Feature Matrix (X) & Encode Categorical Variables
                     X_df = proc_df.drop(columns=[target_col])
-                    X_df = pd.get_dummies(X_df, drop_first=True, dtype=float)
-                    X_df = X_df.apply(pd.to_numeric, errors="coerce")
 
-                    # Temporary fill only for correlation/visual exploration
-                    corr_df = X_df.fillna(X_df.mean()).fillna(0).copy()
+                    # Convert all object/string columns into numerical dummies
+                    X_df = pd.get_dummies(X_df, drop_first=True, dtype=float)
+
+                    # Impute missing values
+                    X_df = X_df.apply(pd.to_numeric, errors="coerce").fillna(
+                        X_df.mean()
+                    )
+                    X_df = X_df.fillna(0)
+
+                    # Unified Numerical DataFrame for Analysis
+                    corr_df = X_df.copy()
                     corr_df[target_col] = y
 
                     # ---------------------------------------------------------
@@ -491,6 +484,7 @@ with tab2:
                     st.markdown("---")
                     st.header("📊 Feature Correlation Matrix (Top Correlated Features)")
 
+                    # Automatically select up to 12 features most strongly correlated with the target
                     n_features_to_show = min(12, len(corr_df.columns))
                     top_corr_features = (
                         corr_df.corr()[target_col]
@@ -519,7 +513,6 @@ with tab2:
                     plt.yticks(rotation=0)
                     st.pyplot(fig_corr)
                     plt.close(fig_corr)
-
                     # ---------------------------------------------------------
                     # 2. FEATURE DISTRIBUTIONS BY DIAGNOSIS (BOX PLOTS)
                     # ---------------------------------------------------------
@@ -616,15 +609,6 @@ with tab2:
                             X, y, test_size=0.2, random_state=42
                         )
 
-                    col_means = (
-                        pd.DataFrame(X_train, columns=X_df.columns)
-                        .mean()
-                        .fillna(0)
-                        .values
-                    )
-                    X_train = np.where(np.isnan(X_train), col_means, X_train)
-                    X_test = np.where(np.isnan(X_test), col_means, X_test)
-
                     scaler = StandardScaler()
                     X_train_scaled = scaler.fit_transform(X_train)
                     X_test_scaled = scaler.transform(X_test)
@@ -695,6 +679,7 @@ with tab2:
                             zero_division=0,
                         )
 
+                        # Generic ROC-AUC Calculation
                         roc_auc = np.nan
                         if y_proba is not None:
                             try:
@@ -846,27 +831,59 @@ with tab2:
                         by=["ROC-AUC", "F1-Score"], ascending=False
                     ).iloc[0]
                     best_model_name = best_model_row["Model"]
-                    roc_display = (
-                        f"{best_model_row['ROC-AUC']:.4f}"
-                        if not np.isnan(best_model_row["ROC-AUC"])
-                        else "N/A"
-                    )
                     st.success(
                         f"**Recommended Best Model for Your Dataset:** `{best_model_name}`\n\n"
                         f"- **F1-Score:** `{best_model_row['F1-Score']:.4f}`\n"
                         f"- **Accuracy:** `{best_model_row['Accuracy']:.4f}`\n"
                         f"- **Precision:** `{best_model_row['Precision']:.4f}`\n"
                         f"- **Recall:** `{best_model_row['Recall']:.4f}`\n"
-                        f"- **ROC-AUC Score:** `{roc_display}`"
+                        f"- **ROC-AUC Score:** `{best_model_row['ROC-AUC'] if not np.isnan(best_model_row['ROC-AUC']) else 'N/A'}`"
                     )
 
-                    best_model_obj, best_use_scaled = models[best_model_name]
-                    st.session_state.model = best_model_obj
-                    st.session_state.scaler = scaler if best_use_scaled else None
-                    st.session_state.feature_cols = list(X_df.columns)
-                    st.info(
-                        f"Tab 1 is now updated to use `{best_model_name}` for single-patient predictions."
+                    st.subheader("Summary Performance Table")
+                    st.dataframe(
+                        df_results.style.highlight_max(
+                            axis=0, color="lightgreen"
+                        )
+                    )
+
+                    # ---------------------------------------------------------
+                    # 7. BATCH PREDICTIONS & CSV EXPORT
+                    # ---------------------------------------------------------
+                    st.markdown("---")
+                    st.header("📋 Batch Patient Predictions Output")
+
+                    best_fitted_obj = models[best_model_name][0]
+                    use_scaled = models[best_model_name][1]
+                    X_input = scaler.transform(X) if use_scaled else X
+
+                    preds = best_fitted_obj.predict(X_input)
+                    probs = (
+                        best_fitted_obj.predict_proba(X_input)
+                        if hasattr(best_fitted_obj, "predict_proba")
+                        else None
+                    )
+
+                    results_df = raw_df.copy()
+                    results_df["Model Prediction"] = le.inverse_transform(
+                        preds
+                    )
+
+                    if probs is not None and len(unique_classes) == 2:
+                        results_df["Positive Class Probability (%)"] = (
+                            np.round(probs[:, 1] * 100, 2)
+                        )
+
+                    st.dataframe(results_df.head(10))
+
+                    csv_buffer = io.StringIO()
+                    results_df.to_csv(csv_buffer, index=False)
+                    st.download_button(
+                        label="📥 Download Predictions CSV",
+                        data=csv_buffer.getvalue(),
+                        file_name="breast_cancer_predictions.csv",
+                        mime="text/csv",
                     )
 
         except Exception as e:
-            st.error(f"⚠️ Error processing dataset: {str(e)}")
+            st.error(f"Error processing the file: {e}")
