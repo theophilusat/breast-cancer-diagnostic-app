@@ -181,10 +181,18 @@ def load_assets():
 
 
 try:
-    default_model, default_scaler, feature_cols = load_assets()
-except Exception:
-    default_model, default_scaler, feature_cols = None, None, []
+    loaded_model, loaded_scaler, loaded_cols = load_assets()
+    load_error = None
+except Exception as e:
+    loaded_model, loaded_scaler, loaded_cols = None, None, []
+    load_error = str(e)
 
+if "model" not in st.session_state:
+    st.session_state.model = loaded_model
+if "scaler" not in st.session_state:
+    st.session_state.scaler = loaded_scaler
+if "feature_cols" not in st.session_state:
+    st.session_state.feature_cols = loaded_cols
 # Application Navigation Tabs
 tab1, tab2, = st.tabs(
     [
