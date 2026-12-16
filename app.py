@@ -188,7 +188,7 @@ except Exception:
 # Application Navigation Tabs
 tab1, tab2, = st.tabs(
     [
-        "📋 Testing the model",
+        "📋 Implementation and Testing",
         "📁 Training of the model",
     ]
 )
@@ -208,7 +208,7 @@ plt.rcParams.update(
 )
 
 # =========================================================
-# TAB 1: SINGLE PATIENT DIAGNOSTIC
+# TAB 1: IMPLEMENTATION AND TESTING
 # =========================================================
 with tab1:
     st.markdown("### 👤 Clinical Feature Input")
