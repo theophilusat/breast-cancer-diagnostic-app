@@ -176,8 +176,11 @@ st.markdown(
 @st.cache_resource
 def load_assets():
     model = joblib.load("breast_cancer_model.pkl")
-    scaler = joblib.load("scaler.pkl")
-    feature_cols = joblib.load("feature_columns.pkl")
+    try:
+        scaler = joblib.load("scaler.pkl")
+    except Exception:
+        scaler = None
+    feature_cols = list(joblib.load("feature_columns.pkl"))
     return model, scaler, feature_cols
 
 
@@ -208,6 +211,65 @@ plt.rcParams.update(
         "font.family": "sans-serif",
     }
 )
+
+
+def prepare_single_patient_df(
+    age: int,
+    tumor_size: float,
+    inv_nodes: int,
+    metastasis: int,
+    history: int,
+    menopause: int,
+    breast_side: str,
+    quadrant: str,
+    expected_cols: list,
+) -> pd.DataFrame:
+    base = {
+        "Age": float(age),
+        "Tumor Size (cm)": float(tumor_size),
+        "Inv-Nodes": float(inv_nodes),
+        "Metastasis": float(metastasis),
+        "History": float(history),
+        "Menopause": float(menopause),
+        f"Breast_{breast_side}": 1.0,
+        f"Breast Quadrant_{quadrant}": 1.0,
+    }
+    row = {col: 0.0 for col in expected_cols}
+    for col in expected_cols:
+        if col in base:
+            row[col] = base[col]
+        elif col.startswith("Breast_"):
+            side = col.replace("Breast_", "", 1).strip().lower()
+            row[col] = 1.0 if breast_side.lower() == side else 0.0
+        elif col.startswith("Breast Quadrant_"):
+            quad = col.replace("Breast Quadrant_", "", 1).strip().lower()
+            row[col] = 1.0 if quadrant.lower() == quad else 0.0
+    return pd.DataFrame([row], columns=expected_cols)
+
+
+def predict_with_artifact(model, scaler, df_input: pd.DataFrame):
+    candidates = [df_input.to_numpy(dtype=float), df_input]
+    if scaler is not None:
+        try:
+            scaled_arr = scaler.transform(df_input)
+            candidates.insert(0, scaled_arr)
+        except Exception:
+            pass
+
+    last_err = None
+    for payload in candidates:
+        try:
+            pred = model.predict(payload)[0]
+            proba = (
+                model.predict_proba(payload)[0]
+                if hasattr(model, "predict_proba")
+                else None
+            )
+            return pred, proba, None
+        except Exception as exc:
+            last_err = exc
+    return None, None, last_err
+
 
 # =========================================================
 # TAB 1: TESTING THE MODEL
@@ -263,98 +325,78 @@ with tab1:
     if submit_button:
         if default_model is None or not feature_cols:
             st.error(
-                "Pre-trained model artifacts not found. Please upload a dataset in Tab 2 to run evaluations."
+                "Pre-trained model artifacts (`breast_cancer_model.pkl`, `feature_columns.pkl`) were not found. "
+                "Place them in the app directory or use Tab 2 to train and benchmark on a CSV dataset."
             )
         else:
-            input_dict = {
-                "Age": [age],
-                "Tumor Size (cm)": [tumor_size],
-                "Inv-Nodes": [inv_nodes],
-                "Metastasis": [metastasis],
-                "History": [history],
-                "Menopause": [menopause],
-            }
-            df_input = pd.DataFrame(input_dict)
-
-            for col in feature_cols:
-                if "Breast_" in col:
-                    side = col.replace("Breast_", "").strip()
-                    df_input[col] = 1 if breast_side == side else 0
-                elif "Breast Quadrant_" in col:
-                    quad = col.replace("Breast Quadrant_", "").strip()
-                    df_input[col] = 1 if quadrant == quad else 0
-
-            for col in feature_cols:
-                if col not in df_input.columns:
-                    df_input[col] = 0
-
-            df_input = df_input[feature_cols]
-            if default_scaler is not None:
-                try:
-                    model_input = default_scaler.transform(df_input)
-                except Exception:
-                    model_input = df_input
+            df_input = prepare_single_patient_df(
+                age=age,
+                tumor_size=tumor_size,
+                inv_nodes=inv_nodes,
+                metastasis=metastasis,
+                history=history,
+                menopause=menopause,
+                breast_side=breast_side,
+                quadrant=quadrant,
+                expected_cols=feature_cols,
+            )
+            prediction, probabilities, pred_err = predict_with_artifact(
+                default_model, default_scaler, df_input
+            )
+            if pred_err is not None:
+                st.error(f"Model inference failed: {pred_err}")
             else:
-                model_input = df_input
+                st.markdown("---")
+                st.markdown("### 📊 Diagnostic Output")
+                m_col1, m_col2 = st.columns(2)
+                is_malignant = int(prediction) == 1
+                card_class = (
+                    "diagnostic-card-malignant"
+                    if is_malignant
+                    else "diagnostic-card-benign"
+                )
+                val_class = (
+                    "metric-value-malignant"
+                    if is_malignant
+                    else "metric-value-benign"
+                )
+                result_text = "MALIGNANT" if is_malignant else "BENIGN"
+                confidence_pct = (
+                    f"{float(np.max(probabilities)) * 100:.1f}%"
+                    if probabilities is not None
+                    else "N/A"
+                )
 
-            prediction = default_model.predict(model_input)[0]
-            probabilities = (
-                default_model.predict_proba(model_input)[0]
-                if hasattr(default_model, "predict_proba")
-                else None
-            )
-
-            st.markdown("---")
-            st.markdown("### 📊 Diagnostic Output")
-            m_col1, m_col2 = st.columns(2)
-            card_class = (
-                "diagnostic-card-malignant"
-                if prediction == 1
-                else "diagnostic-card-benign"
-            )
-            val_class = (
-                "metric-value-malignant"
-                if prediction == 1
-                else "metric-value-benign"
-            )
-            result_text = "MALIGNANT" if prediction == 1 else "BENIGN"
-
-            confidence_pct = (
-                f"{max(probabilities) * 100:.1f}%"
-                if probabilities is not None
-                else "N/A"
-            )
-
-            with m_col1:
-                st.markdown(
-                    f"""
+                with m_col1:
+                    st.markdown(
+                        f"""
 <div class="{card_class}">
     <div class="metric-title">Predicted Diagnosis</div>
     <div class="{val_class}">{result_text}</div>
 </div>
 """,
-                    unsafe_allow_html=True,
-                )
-            with m_col2:
-                st.markdown(
-                    f"""
+                        unsafe_allow_html=True,
+                    )
+                with m_col2:
+                    st.markdown(
+                        f"""
 <div class="{card_class}">
     <div class="metric-title">Confidence Score</div>
     <div class="{val_class}">{confidence_pct}</div>
 </div>
 """,
-                    unsafe_allow_html=True,
-                )
+                        unsafe_allow_html=True,
+                    )
 
-            st.write("")
-            if probabilities is not None and len(probabilities) >= 2:
-                res_col1, res_col2 = st.columns(2)
-                res_col1.metric(
-                    "Benign Probability", f"{probabilities[0] * 100:.1f}%"
-                )
-                res_col2.metric(
-                    "Malignant Probability", f"{probabilities[1] * 100:.1f}%"
-                )
+                st.write("")
+                if probabilities is not None and len(probabilities) >= 2:
+                    res_col1, res_col2 = st.columns(2)
+                    res_col1.metric(
+                        "Benign Probability", f"{probabilities[0] * 100:.1f}%"
+                    )
+                    res_col2.metric(
+                        "Malignant Probability", f"{probabilities[1] * 100:.1f}%"
+                    )
 
 # =========================================================
 # TAB 2: BATCH DATASET PREDICTION & MODEL COMPARISON
@@ -371,6 +413,9 @@ with tab2:
     if uploaded_file is not None:
         try:
             raw_df = pd.read_csv(uploaded_file)
+            if raw_df.empty:
+                st.error("Uploaded CSV is empty.")
+                st.stop()
 
             breast_cancer_keywords = [
                 "tumor",
@@ -396,18 +441,17 @@ with tab2:
 
             if keyword_matches < 2:
                 st.error(
-                    "❌ **Invalid Dataset Error:** This application is strictly restricted to **Breast Cancer datasets only**. "
-                    "The uploaded file does not contain recognized breast cancer attributes (such as tumor size, radius, texture, inv-nodes, etc.). "
-                    "Please upload a valid breast cancer clinical or diagnostic dataset."
+                    "❌ **Invalid Dataset Error:** This application is restricted to **Breast Cancer datasets only**. "
+                    "Please upload a CSV containing recognized clinical or diagnostic attributes."
                 )
                 st.stop()
 
             st.success("✅ Valid Breast Cancer Dataset Verified Successfully!")
             st.write("### Dataset Preview:")
-            st.dataframe(raw_df.head())
+            st.dataframe(raw_df.head(), width="stretch")
 
             proc_df = raw_df.copy()
-            proc_df.columns = proc_df.columns.str.strip()
+            proc_df.columns = [str(c).strip() for c in proc_df.columns]
 
             potential_targets = [
                 c
@@ -430,7 +474,7 @@ with tab2:
             )
             target_col = st.selectbox(
                 "🎯 Select the Target Column (Diagnosis/Class Label):",
-                options=proc_df.columns,
+                options=list(proc_df.columns),
                 index=int(default_target_idx),
             )
 
@@ -446,8 +490,9 @@ with tab2:
                     ]
                     proc_df = proc_df.drop(columns=id_like_cols, errors="ignore")
 
-                    y_raw = proc_df[target_col].dropna()
-                    proc_df = proc_df.loc[y_raw.index]
+                    valid_target_mask = proc_df[target_col].notna()
+                    proc_df = proc_df.loc[valid_target_mask].copy()
+
                     le = LabelEncoder()
                     y = le.fit_transform(
                         proc_df[target_col].astype(str).str.strip()
@@ -456,17 +501,29 @@ with tab2:
 
                     if len(unique_classes) < 2:
                         st.error(
-                            f"⚠️ Target column '{target_col}' contains only {len(unique_classes)} class. Classification requires at least 2 distinct classes."
+                            f"⚠️ Target column '{target_col}' contains only {len(unique_classes)} class."
                         )
                         st.stop()
 
-                    X_df = proc_df.drop(columns=[target_col])
-                    X_df = pd.get_dummies(X_df, drop_first=True, dtype=float)
-                    X_df = X_df.apply(pd.to_numeric, errors="coerce")
-                    X_df = X_df.fillna(X_df.mean(numeric_only=True)).fillna(0.0)
+                    X_raw = proc_df.drop(columns=[target_col])
+                    X_df = pd.get_dummies(X_raw, drop_first=True, dtype=float)
+                    for col in X_df.columns:
+                        X_df[col] = pd.to_numeric(X_df[col], errors="coerce")
 
+                    # Drop columns that are completely NaN or constant
+                    X_df = X_df.dropna(axis=1, how="all")
+                    X_df = X_df.fillna(X_df.median(numeric_only=True)).fillna(0.0)
+                    X_df = X_df.loc[:, X_df.nunique() > 1]
+
+                    if X_df.shape[1] == 0:
+                        st.error(
+                            "No usable numeric/categorical features remained after cleaning."
+                        )
+                        st.stop()
+
+                    target_key = "__target_encoded__"
                     corr_df = X_df.copy()
-                    corr_df[target_col] = y
+                    corr_df[target_key] = y
 
                     # 1. FEATURE CORRELATION MATRIX
                     st.markdown("---")
@@ -474,14 +531,20 @@ with tab2:
                         "📊 Feature Correlation Matrix (Top Correlated Features)"
                     )
                     n_features_to_show = min(12, len(corr_df.columns))
-                    top_corr_features = (
-                        corr_df.corr()[target_col]
+                    corr_series = (
+                        corr_df.corr()[target_key]
+                        .drop(labels=[target_key], errors="ignore")
                         .abs()
+                        .dropna()
                         .sort_values(ascending=False)
-                        .head(n_features_to_show)
-                        .index
                     )
-                    filtered_corr_df = corr_df[top_corr_features]
+                    top_corr_features = [target_key] + corr_series.head(
+                        max(1, n_features_to_show - 1)
+                    ).index.tolist()
+                    filtered_corr_df = corr_df[top_corr_features].rename(
+                        columns={target_key: target_col}
+                    )
+
                     fig_corr, ax_corr = plt.subplots(figsize=(10, 8))
                     sns.heatmap(
                         filtered_corr_df.corr(),
@@ -505,24 +568,22 @@ with tab2:
                     st.markdown("---")
                     st.header("📦 Feature Distributions by Diagnosis")
                     plot_features = [
-                        col for col in corr_df.columns if col != target_col
+                        c for c in X_df.columns if c != target_col
                     ][:12]
-                    num_plots = len(plot_features)
-
-                    if num_plots > 0:
+                    if plot_features:
                         cols_per_row = 3
-                        rows = (num_plots + cols_per_row - 1) // cols_per_row
+                        rows = (
+                            len(plot_features) + cols_per_row - 1
+                        ) // cols_per_row
                         fig_box, axes_box = plt.subplots(
                             rows, cols_per_row, figsize=(16, rows * 3.5)
                         )
-                        axes_box = (
-                            np.array(axes_box).flatten()
-                            if num_plots > 1
-                            else [axes_box]
-                        )
-                        box_df = corr_df.copy()
-                        box_df["Diagnosis_Label"] = le.inverse_transform(
-                            box_df[target_col]
+                        axes_flat = np.array(axes_box).reshape(-1)
+                        box_df = X_df[plot_features].copy()
+                        box_df["Diagnosis_Label"] = le.inverse_transform(y)
+                        palette_colors = sns.color_palette(
+                            ["#3e647d", "#41ab79"],
+                            n_colors=len(unique_classes),
                         )
 
                         for idx, feat in enumerate(plot_features):
@@ -530,18 +591,18 @@ with tab2:
                                 data=box_df,
                                 x="Diagnosis_Label",
                                 y=feat,
-                                palette=["#3e647d", "#41ab79"],
-                                ax=axes_box[idx],
+                                hue="Diagnosis_Label",
+                                legend=False,
+                                palette=palette_colors,
+                                ax=axes_flat[idx],
                             )
-                            axes_box[idx].set_title(
-                                f"Distribution of {feat} by Target",
-                                fontsize=10,
+                            axes_flat[idx].set_title(
+                                f"Distribution of {feat}", fontsize=10
                             )
-                            axes_box[idx].set_xlabel("Diagnosis")
-                            axes_box[idx].set_ylabel(feat)
+                            axes_flat[idx].set_xlabel("Diagnosis")
 
-                        for j in range(len(plot_features), len(axes_box)):
-                            fig_box.delaxes(axes_box[j])
+                        for j in range(len(plot_features), len(axes_flat)):
+                            fig_box.delaxes(axes_flat[j])
 
                         plt.tight_layout()
                         st.pyplot(fig_box)
@@ -550,19 +611,132 @@ with tab2:
                     # 3. PAIR PLOT
                     st.markdown("---")
                     st.header("📈 Pair Plot of Highly Correlated Features")
-                    corrs = (
-                        corr_df.corr()[target_col]
-                        .abs()
-                        .sort_values(ascending=False)
-                    )
-                    top_features = corrs.index[1 : min(6, len(corrs))].tolist()
-
+                    top_features = corr_series.head(5).index.tolist()
                     if len(top_features) >= 2:
-                        pair_df = corr_df[top_features + [target_col]].copy()
-                        pair_fig = sns.pairplot(
-                            pair_df,
-                            hue=target_col,
-                            palette="coolwarm",
-                            diag_kind="kde",
+                        try:
+                            pair_df = X_df[top_features].copy()
+                            pair_df["Diagnosis"] = le.inverse_transform(y)
+                            pair_grid = sns.pairplot(
+                                pair_df,
+                                hue="Diagnosis",
+                                palette="coolwarm",
+                                diag_kind="kde",
+                            )
+                            pair_grid.figure.suptitle(
+                                "Pair Plot of Highly Correlated Features",
+                                y=1.02,
+                            )
+                            st.pyplot(pair_grid.figure)
+                            plt.close(pair_grid.figure)
+                        except Exception as pair_err:
+                            st.info(f"Pair plot skipped: {pair_err}")
+
+                    # 4. TRAIN AND EVALUATE ML MODELS
+                    X = X_df.to_numpy(dtype=float)
+                    try:
+                        X_train, X_test, y_train, y_test = train_test_split(
+                            X,
+                            y,
+                            test_size=0.2,
+                            random_state=42,
+                            stratify=y,
                         )
-                        pair_
+                    except ValueError:
+                        X_train, X_test, y_train, y_test = train_test_split(
+                            X, y, test_size=0.2, random_state=42
+                        )
+
+                    scaler = StandardScaler()
+                    X_train_scaled = scaler.fit_transform(X_train)
+                    X_test_scaled = scaler.transform(X_test)
+
+                    models = {
+                        "Logistic Regression": (
+                            LogisticRegression(max_iter=1000, random_state=42),
+                            True,
+                        ),
+                        "Decision Tree": (
+                            DecisionTreeClassifier(random_state=42),
+                            False,
+                        ),
+                        "Random Forest": (
+                            RandomForestClassifier(
+                                n_estimators=100, random_state=42
+                            ),
+                            False,
+                        ),
+                        "Support Vector Machine": (
+                            SVC(probability=True, random_state=42),
+                            True,
+                        ),
+                        "K-Nearest Neighbors": (
+                            KNeighborsClassifier(),
+                            True,
+                        ),
+                    }
+
+                    results_list = []
+                    st.markdown("---")
+                    st.header("🔍 Individual Model Performance Diagnostics")
+
+                    for m_name, (m_obj, use_scaled) in models.items():
+                        X_tr = X_train_scaled if use_scaled else X_train
+                        X_te = X_test_scaled if use_scaled else X_test
+
+                        m_obj.fit(X_tr, y_train)
+                        y_pred = m_obj.predict(X_te)
+                        y_proba = (
+                            m_obj.predict_proba(X_te)
+                            if hasattr(m_obj, "predict_proba")
+                            else None
+                        )
+
+                        acc = accuracy_score(y_test, y_pred)
+                        prec = precision_score(
+                            y_test,
+                            y_pred,
+                            average="weighted",
+                            zero_division=0,
+                        )
+                        rec = recall_score(
+                            y_test,
+                            y_pred,
+                            average="weighted",
+                            zero_division=0,
+                        )
+                        f1 = f1_score(
+                            y_test,
+                            y_pred,
+                            average="weighted",
+                            zero_division=0,
+                        )
+
+                        roc_auc = np.nan
+                        if y_proba is not None and len(np.unique(y_test)) >= 2:
+                            try:
+                                if len(unique_classes) == 2:
+                                    roc_auc = roc_auc_score(
+                                        y_test, y_proba[:, 1]
+                                    )
+                                else:
+                                    roc_auc = roc_auc_score(
+                                        y_test,
+                                        y_proba,
+                                        multi_class="ovr",
+                                        average="weighted",
+                                    )
+                            except Exception:
+                                roc_auc = np.nan
+
+                        results_list.append(
+                            {
+                                "Model": m_name,
+                                "Accuracy": acc,
+                                "Precision": prec,
+                                "Recall": rec,
+                                "F1-Score": f1,
+                                "ROC-AUC": roc_auc,
+                            }
+                        )
+
+                        st.subheader(f"Model: {m_name}")
