@@ -1,5 +1,6 @@
 import io
 import warnings
+
 import joblib
 import matplotlib.pyplot as plt
 import numpy as np
@@ -38,7 +39,7 @@ st.set_page_config(
 
 st.markdown(
     """
-    <style>
+<style>
     .stApp {
         background-color: #ffffff;
         color: #1e293b;
@@ -88,7 +89,7 @@ st.markdown(
     }
     div[data-testid="stForm"] {
         background-color: #ffffff;
-        color: #1e293b
+        color: #1e293b;
         border: 1px solid #e2e8f0;
         border-radius: 16px;
         padding: 2rem;
@@ -136,9 +137,9 @@ st.markdown(
     div[data-testid="stFileUploader"]:hover {
         border-color: #dc2626;
     }
-    .stButton>button {
+    .stButton > button {
         background: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%);
-        color: #green;
+        color: #ffffff;
         font-weight: 600;
         font-size: 1rem;
         border-radius: 10px;
@@ -148,12 +149,12 @@ st.markdown(
         transition: all 0.3s ease;
         width: 100%;
     }
-    .stButton>button:hover {
+    .stButton > button:hover {
         background: linear-gradient(135deg, #b91c1c 0%, #991b1b 100%);
         transform: translateY(-2px);
         box-shadow: 0 6px 15px rgba(220, 38, 38, 0.4);
     }
-    </style>
+</style>
 """,
     unsafe_allow_html=True,
 )
@@ -163,10 +164,10 @@ st.markdown(
 # ---------------------------------------------------------
 st.markdown(
     """
-    <div class="header-banner">
-        <div class="header-title">🩺 Breast Cancer Diagnostic Platform</div>
-        <div class="header-subtitle">Machine Learning Predictive Engine & Image Analytics</div>
-    </div>
+<div class="header-banner">
+    <div class="header-title">🩺 Breast Cancer Diagnostic Platform</div>
+    <div class="header-subtitle">Machine Learning Predictive Engine & Image Analytics</div>
+</div>
 """,
     unsafe_allow_html=True,
 )
@@ -186,10 +187,11 @@ except Exception:
     default_model, default_scaler, feature_cols = None, None, []
 
 # Application Navigation Tabs
-tab1, tab2, = st.tabs(
+tab1, tab2, tab3 = st.tabs(
     [
         "📋 Testing the model",
         "📁 Training of the model",
+        "🖼️ Mammography Visual AI",
     ]
 )
 
@@ -208,7 +210,7 @@ plt.rcParams.update(
 )
 
 # =========================================================
-# TAB 1: SINGLE PATIENT DIAGNOSTIC
+# TAB 1: TESTING THE MODEL
 # =========================================================
 with tab1:
     st.markdown("### 👤 Clinical Feature Input")
@@ -217,7 +219,6 @@ with tab1:
     )
     with st.form("patient_data_form"):
         col1, col2 = st.columns(2)
-
         with col1:
             age = st.number_input("Age", min_value=1, max_value=120, value=45)
             tumor_size = st.number_input(
@@ -233,18 +234,13 @@ with tab1:
             metastasis = st.selectbox(
                 "Metastasis Status",
                 options=[0, 1],
-                format_func=lambda x: (
-                    "Present (1)" if x == 1 else "Absent (0)"
-                ),
+                format_func=lambda x: "Present (1)" if x == 1 else "Absent (0)",
             )
-
         with col2:
             history = st.selectbox(
                 "Family History",
                 options=[0, 1],
-                format_func=lambda x: (
-                    "Positive (1)" if x == 1 else "Negative (0)"
-                ),
+                format_func=lambda x: "Positive (1)" if x == 1 else "Negative (0)",
             )
             menopause = st.selectbox(
                 "Menopause Status",
@@ -262,9 +258,7 @@ with tab1:
                 ],
             )
 
-        submit_button = st.form_submit_button(
-            label="⚡ Run Diagnostic Analysis"
-        )
+        submit_button = st.form_submit_button(label="⚡ Run Diagnostic Analysis")
 
     if submit_button:
         if default_model is None or not feature_cols:
@@ -295,12 +289,23 @@ with tab1:
                     df_input[col] = 0
 
             df_input = df_input[feature_cols]
-            prediction = default_model.predict(df_input)[0]
-            probabilities = default_model.predict_proba(df_input)[0]
+            if default_scaler is not None:
+                try:
+                    model_input = default_scaler.transform(df_input)
+                except Exception:
+                    model_input = df_input
+            else:
+                model_input = df_input
+
+            prediction = default_model.predict(model_input)[0]
+            probabilities = (
+                default_model.predict_proba(model_input)[0]
+                if hasattr(default_model, "predict_proba")
+                else None
+            )
 
             st.markdown("---")
             st.markdown("### 📊 Diagnostic Output")
-
             m_col1, m_col2 = st.columns(2)
             card_class = (
                 "diagnostic-card-malignant"
@@ -314,34 +319,42 @@ with tab1:
             )
             result_text = "MALIGNANT" if prediction == 1 else "BENIGN"
 
+            confidence_pct = (
+                f"{max(probabilities) * 100:.1f}%"
+                if probabilities is not None
+                else "N/A"
+            )
+
             with m_col1:
                 st.markdown(
                     f"""
-                    <div class="{card_class}">
-                        <div class="metric-title">Predicted Diagnosis</div>
-                        <div class="{val_class}">{result_text}</div>
-                    </div>
-                """,
+<div class="{card_class}">
+    <div class="metric-title">Predicted Diagnosis</div>
+    <div class="{val_class}">{result_text}</div>
+</div>
+""",
                     unsafe_allow_html=True,
                 )
-
             with m_col2:
                 st.markdown(
                     f"""
-                    <div class="{card_class}">
-                        <div class="metric-title">Confidence Score</div>
-                        <div class="{val_class}">{max(probabilities)*100:.1f}%</div>
-                    </div>
-                """,
+<div class="{card_class}">
+    <div class="metric-title">Confidence Score</div>
+    <div class="{val_class}">{confidence_pct}</div>
+</div>
+""",
                     unsafe_allow_html=True,
                 )
 
             st.write("")
-            res_col1, res_col2 = st.columns(2)
-            res_col1.metric("Benign Probability", f"{probabilities[0]*100:.1f}%")
-            res_col2.metric(
-                "Malignant Probability", f"{probabilities[1]*100:.1f}%"
-            )
+            if probabilities is not None and len(probabilities) >= 2:
+                res_col1, res_col2 = st.columns(2)
+                res_col1.metric(
+                    "Benign Probability", f"{probabilities[0] * 100:.1f}%"
+                )
+                res_col2.metric(
+                    "Malignant Probability", f"{probabilities[1] * 100:.1f}%"
+                )
 
 # =========================================================
 # TAB 2: BATCH DATASET PREDICTION & MODEL COMPARISON
@@ -351,7 +364,6 @@ with tab2:
     st.write(
         "Upload a validated breast cancer clinical dataset (.CSV) to make bulk predictions, generate charts, and identify the best-fitted model."
     )
-
     uploaded_file = st.file_uploader(
         "Upload Breast Cancer Dataset (.CSV)", type=["csv"]
     )
@@ -360,9 +372,6 @@ with tab2:
         try:
             raw_df = pd.read_csv(uploaded_file)
 
-            # ---------------------------------------------------------
-            # STRICT BREAST CANCER DATASET VALIDATION CHECK
-            # ---------------------------------------------------------
             breast_cancer_keywords = [
                 "tumor",
                 "radius",
@@ -380,14 +389,11 @@ with tab2:
                 "symmetry",
             ]
             columns_lower = [str(c).lower() for c in raw_df.columns]
-            
-            # Check how many standard breast cancer feature keywords are present
             keyword_matches = sum(
                 any(kw in col for col in columns_lower)
                 for kw in breast_cancer_keywords
             )
 
-            # Require at least 2 matching breast cancer indicators to pass
             if keyword_matches < 2:
                 st.error(
                     "❌ **Invalid Dataset Error:** This application is strictly restricted to **Breast Cancer datasets only**. "
@@ -399,13 +405,10 @@ with tab2:
             st.success("✅ Valid Breast Cancer Dataset Verified Successfully!")
             st.write("### Dataset Preview:")
             st.dataframe(raw_df.head())
-            # ---------------------------------------------------------
-            # GENERALIZED PREPROCESSING & TARGET SELECTION
-            # ---------------------------------------------------------
+
             proc_df = raw_df.copy()
             proc_df.columns = proc_df.columns.str.strip()
 
-            # Identify candidate target columns
             potential_targets = [
                 c
                 for c in proc_df.columns
@@ -425,7 +428,6 @@ with tab2:
                 if potential_targets
                 else len(proc_df.columns) - 1
             )
-
             target_col = st.selectbox(
                 "🎯 Select the Target Column (Diagnosis/Class Label):",
                 options=proc_df.columns,
@@ -436,24 +438,20 @@ with tab2:
                 with st.spinner(
                     "Processing dataset, training ML models, and generating diagnostic charts..."
                 ):
-
-                    # Drop irrelevant IDs/Metadata dynamically
                     id_like_cols = [
                         c
                         for c in proc_df.columns
                         if c.lower()
                         in ["s/n", "id", "patient_id", "patient id", "year"]
                     ]
-                    proc_df = proc_df.drop(
-                        columns=id_like_cols, errors="ignore"
-                    )
+                    proc_df = proc_df.drop(columns=id_like_cols, errors="ignore")
 
-                    # Encode Target Variable securely
                     y_raw = proc_df[target_col].dropna()
                     proc_df = proc_df.loc[y_raw.index]
-
                     le = LabelEncoder()
-                    y = le.fit_transform(proc_df[target_col].astype(str).str.strip())
+                    y = le.fit_transform(
+                        proc_df[target_col].astype(str).str.strip()
+                    )
                     unique_classes = np.unique(y)
 
                     if len(unique_classes) < 2:
@@ -462,29 +460,19 @@ with tab2:
                         )
                         st.stop()
 
-                    # Extract Feature Matrix (X) & Encode Categorical Variables
                     X_df = proc_df.drop(columns=[target_col])
-
-                    # Convert all object/string columns into numerical dummies
                     X_df = pd.get_dummies(X_df, drop_first=True, dtype=float)
+                    X_df = X_df.apply(pd.to_numeric, errors="coerce")
+                    X_df = X_df.fillna(X_df.mean(numeric_only=True)).fillna(0.0)
 
-                    # Impute missing values
-                    X_df = X_df.apply(pd.to_numeric, errors="coerce").fillna(
-                        X_df.mean()
-                    )
-                    X_df = X_df.fillna(0)
-
-                    # Unified Numerical DataFrame for Analysis
                     corr_df = X_df.copy()
                     corr_df[target_col] = y
 
-                    # ---------------------------------------------------------
-                    # 1. FEATURE CORRELATION MATRIX (Top Correlated Features)
-                    # ---------------------------------------------------------
+                    # 1. FEATURE CORRELATION MATRIX
                     st.markdown("---")
-                    st.header("📊 Feature Correlation Matrix (Top Correlated Features)")
-
-                    # Automatically select up to 12 features most strongly correlated with the target
+                    st.header(
+                        "📊 Feature Correlation Matrix (Top Correlated Features)"
+                    )
                     n_features_to_show = min(12, len(corr_df.columns))
                     top_corr_features = (
                         corr_df.corr()[target_col]
@@ -494,7 +482,6 @@ with tab2:
                         .index
                     )
                     filtered_corr_df = corr_df[top_corr_features]
-
                     fig_corr, ax_corr = plt.subplots(figsize=(10, 8))
                     sns.heatmap(
                         filtered_corr_df.corr(),
@@ -513,12 +500,10 @@ with tab2:
                     plt.yticks(rotation=0)
                     st.pyplot(fig_corr)
                     plt.close(fig_corr)
-                    # ---------------------------------------------------------
-                    # 2. FEATURE DISTRIBUTIONS BY DIAGNOSIS (BOX PLOTS)
-                    # ---------------------------------------------------------
+
+                    # 2. FEATURE DISTRIBUTIONS BY DIAGNOSIS
                     st.markdown("---")
                     st.header("📦 Feature Distributions by Diagnosis")
-
                     plot_features = [
                         col for col in corr_df.columns if col != target_col
                     ][:12]
@@ -527,16 +512,14 @@ with tab2:
                     if num_plots > 0:
                         cols_per_row = 3
                         rows = (num_plots + cols_per_row - 1) // cols_per_row
-
                         fig_box, axes_box = plt.subplots(
                             rows, cols_per_row, figsize=(16, rows * 3.5)
                         )
                         axes_box = (
-                            axes_box.flatten()
+                            np.array(axes_box).flatten()
                             if num_plots > 1
                             else [axes_box]
                         )
-
                         box_df = corr_df.copy()
                         box_df["Diagnosis_Label"] = le.inverse_transform(
                             box_df[target_col]
@@ -557,19 +540,16 @@ with tab2:
                             axes_box[idx].set_xlabel("Diagnosis")
                             axes_box[idx].set_ylabel(feat)
 
-                        for j in range(idx + 1, len(axes_box)):
+                        for j in range(len(plot_features), len(axes_box)):
                             fig_box.delaxes(axes_box[j])
 
                         plt.tight_layout()
                         st.pyplot(fig_box)
                         plt.close(fig_box)
 
-                    # ---------------------------------------------------------
-                    # 3. PAIR PLOT OF HIGHLY CORRELATED FEATURES
-                    # ---------------------------------------------------------
+                    # 3. PAIR PLOT
                     st.markdown("---")
                     st.header("📈 Pair Plot of Highly Correlated Features")
-
                     corrs = (
                         corr_df.corr()[target_col]
                         .abs()
@@ -585,305 +565,4 @@ with tab2:
                             palette="coolwarm",
                             diag_kind="kde",
                         )
-                        pair_fig.fig.suptitle(
-                            "Pair Plot of Highly Correlated Features by Target Label",
-                            y=1.02,
-                        )
-                        st.pyplot(pair_fig)
-
-                    # ---------------------------------------------------------
-                    # 4. TRAIN AND EVALUATE ML MODELS
-                    # ---------------------------------------------------------
-                    X = X_df.values
-
-                    try:
-                        X_train, X_test, y_train, y_test = train_test_split(
-                            X,
-                            y,
-                            test_size=0.2,
-                            random_state=42,
-                            stratify=y,
-                        )
-                    except ValueError:
-                        X_train, X_test, y_train, y_test = train_test_split(
-                            X, y, test_size=0.2, random_state=42
-                        )
-
-                    scaler = StandardScaler()
-                    X_train_scaled = scaler.fit_transform(X_train)
-                    X_test_scaled = scaler.transform(X_test)
-
-                    models = {
-                        "Logistic Regression": (
-                            LogisticRegression(
-                                max_iter=1000, random_state=42
-                            ),
-                            True,
-                        ),
-                        "Decision Tree": (
-                            DecisionTreeClassifier(random_state=42),
-                            False,
-                        ),
-                        "Random Forest": (
-                            RandomForestClassifier(
-                                n_estimators=100, random_state=42
-                            ),
-                            False,
-                        ),
-                        "Support Vector Machine": (
-                            SVC(probability=True, random_state=42),
-                            True,
-                        ),
-                        "K-Nearest Neighbors": (
-                            KNeighborsClassifier(),
-                            True,
-                        ),
-                    }
-
-                    results_list = []
-
-                    st.markdown("---")
-                    st.header(
-                        "🔍 Individual Model Performance Diagnostics (Confusion Matrices & ROC Curves)"
-                    )
-
-                    for m_name, (m_obj, use_scaled) in models.items():
-                        X_tr = X_train_scaled if use_scaled else X_train
-                        X_te = X_test_scaled if use_scaled else X_test
-
-                        m_obj.fit(X_tr, y_train)
-                        y_pred = m_obj.predict(X_te)
-
-                        if hasattr(m_obj, "predict_proba"):
-                            y_proba = m_obj.predict_proba(X_te)
-                        else:
-                            y_proba = None
-
-                        acc = accuracy_score(y_test, y_pred)
-                        prec = precision_score(
-                            y_test,
-                            y_pred,
-                            average="weighted",
-                            zero_division=0,
-                        )
-                        rec = recall_score(
-                            y_test,
-                            y_pred,
-                            average="weighted",
-                            zero_division=0,
-                        )
-                        f1 = f1_score(
-                            y_test,
-                            y_pred,
-                            average="weighted",
-                            zero_division=0,
-                        )
-
-                        # Generic ROC-AUC Calculation
-                        roc_auc = np.nan
-                        if y_proba is not None:
-                            try:
-                                if len(unique_classes) == 2:
-                                    roc_auc = roc_auc_score(
-                                        y_test, y_proba[:, 1]
-                                    )
-                                else:
-                                    roc_auc = roc_auc_score(
-                                        y_test,
-                                        y_proba,
-                                        multi_class="ovr",
-                                        average="weighted",
-                                    )
-                            except Exception:
-                                roc_auc = np.nan
-
-                        results_list.append(
-                            {
-                                "Model": m_name,
-                                "Accuracy": acc,
-                                "Precision": prec,
-                                "Recall": rec,
-                                "F1-Score": f1,
-                                "ROC-AUC": roc_auc,
-                            }
-                        )
-
-                        st.subheader(f"Model: {m_name}")
-                        col_cm, col_roc = st.columns(2)
-
-                        with col_cm:
-                            cm = confusion_matrix(y_test, y_pred)
-                            fig_cm, ax_cm = plt.subplots(figsize=(5, 4))
-                            sns.heatmap(
-                                cm,
-                                annot=True,
-                                fmt="d",
-                                cmap="coolwarm",
-                                cbar=True,
-                                ax=ax_cm,
-                            )
-                            ax_cm.set_title(f"Confusion Matrix - {m_name}")
-                            ax_cm.set_xlabel("Predicted Label")
-                            ax_cm.set_ylabel("True Label")
-                            st.pyplot(fig_cm)
-                            plt.close(fig_cm)
-
-                        with col_roc:
-                            fig_roc, ax_roc = plt.subplots(figsize=(5.5, 4))
-                            if len(unique_classes) == 2 and y_proba is not None:
-                                fpr, tpr, _ = roc_curve(
-                                    y_test, y_proba[:, 1]
-                                )
-                                ax_roc.plot(
-                                    fpr,
-                                    tpr,
-                                    color="darkorange",
-                                    lw=2,
-                                    label=(
-                                        f"ROC curve (AUC = {roc_auc:.2f})"
-                                        if not np.isnan(roc_auc)
-                                        else "ROC curve"
-                                    ),
-                                )
-                                ax_roc.plot(
-                                    [0, 1],
-                                    [0, 1],
-                                    color="navy",
-                                    lw=2,
-                                    linestyle="--",
-                                    label="Baseline",
-                                )
-                                ax_roc.set_xlim([0.0, 1.0])
-                                ax_roc.set_ylim([0.0, 1.05])
-                                ax_roc.set_xlabel("False Positive Rate")
-                                ax_roc.set_ylabel("True Positive Rate")
-                                ax_roc.set_title(f"ROC Curve - {m_name}")
-                                ax_roc.legend(loc="lower right")
-                                ax_roc.grid(True, alpha=0.3)
-                            else:
-                                ax_roc.text(
-                                    0.5,
-                                    0.5,
-                                    "ROC Curve unavailable\nfor Multi-Class/Missing Probabilities",
-                                    ha="center",
-                                    va="center",
-                                )
-                            st.pyplot(fig_roc)
-                            plt.close(fig_roc)
-
-                        st.markdown("---")
-
-                    # ---------------------------------------------------------
-                    # 5. COMPARATIVE PERFORMANCE BAR CHART
-                    # ---------------------------------------------------------
-                    st.header(
-                        "📊 Comparative Performance Analysis Across ML Models"
-                    )
-
-                    df_results = pd.DataFrame(results_list)
-                    df_melted = pd.melt(
-                        df_results,
-                        id_vars=["Model"],
-                        value_vars=[
-                            "Accuracy",
-                            "Precision",
-                            "Recall",
-                            "F1-Score",
-                        ],
-                        var_name="Metrics",
-                        value_name="Score",
-                    )
-
-                    fig_comp, ax_comp = plt.subplots(figsize=(12, 5.5))
-                    sns.barplot(
-                        data=df_melted,
-                        x="Model",
-                        y="Score",
-                        hue="Metrics",
-                        palette=[
-                            "#4c72b0",
-                            "#dd8452",
-                            "#55a868",
-                            "#c44e52",
-                        ],
-                        edgecolor="black",
-                        ax=ax_comp,
-                    )
-                    ax_comp.set_ylim(0, 1.1)
-                    ax_comp.set_ylabel("Mean Score")
-                    ax_comp.set_xlabel("Classifier Model")
-                    ax_comp.set_title(
-                        "Comparative Performance Analysis Across ML Models",
-                        fontsize=14,
-                        pad=10,
-                    )
-
-                    st.pyplot(fig_comp)
-                    plt.close(fig_comp)
-
-                    # ---------------------------------------------------------
-                    # 6. BEST FITTED MODEL SELECTION DISPLAY
-                    # ---------------------------------------------------------
-                    st.markdown("---")
-                    st.header("🏆 Best Fitted Model Selection")
-
-                    best_model_row = df_results.sort_values(
-                        by=["ROC-AUC", "F1-Score"], ascending=False
-                    ).iloc[0]
-                    best_model_name = best_model_row["Model"]
-                    st.success(
-                        f"**Recommended Best Model for Your Dataset:** `{best_model_name}`\n\n"
-                        f"- **F1-Score:** `{best_model_row['F1-Score']:.4f}`\n"
-                        f"- **Accuracy:** `{best_model_row['Accuracy']:.4f}`\n"
-                        f"- **Precision:** `{best_model_row['Precision']:.4f}`\n"
-                        f"- **Recall:** `{best_model_row['Recall']:.4f}`\n"
-                        f"- **ROC-AUC Score:** `{best_model_row['ROC-AUC'] if not np.isnan(best_model_row['ROC-AUC']) else 'N/A'}`"
-                    )
-
-                    st.subheader("Summary Performance Table")
-                    st.dataframe(
-                        df_results.style.highlight_max(
-                            axis=0, color="lightgreen"
-                        )
-                    )
-
-                    # ---------------------------------------------------------
-                    # 7. BATCH PREDICTIONS & CSV EXPORT
-                    # ---------------------------------------------------------
-                    st.markdown("---")
-                    st.header("📋 Batch Patient Predictions Output")
-
-                    best_fitted_obj = models[best_model_name][0]
-                    use_scaled = models[best_model_name][1]
-                    X_input = scaler.transform(X) if use_scaled else X
-
-                    preds = best_fitted_obj.predict(X_input)
-                    probs = (
-                        best_fitted_obj.predict_proba(X_input)
-                        if hasattr(best_fitted_obj, "predict_proba")
-                        else None
-                    )
-
-                    results_df = raw_df.copy()
-                    results_df["Model Prediction"] = le.inverse_transform(
-                        preds
-                    )
-
-                    if probs is not None and len(unique_classes) == 2:
-                        results_df["Positive Class Probability (%)"] = (
-                            np.round(probs[:, 1] * 100, 2)
-                        )
-
-                    st.dataframe(results_df.head(10))
-
-                    csv_buffer = io.StringIO()
-                    results_df.to_csv(csv_buffer, index=False)
-                    st.download_button(
-                        label="📥 Download Predictions CSV",
-                        data=csv_buffer.getvalue(),
-                        file_name="breast_cancer_predictions.csv",
-                        mime="text/csv",
-                    )
-
-        except Exception as e:
-            st.error(f"Error processing the file: {e}")
+                        pair_
