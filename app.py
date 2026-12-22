@@ -379,7 +379,7 @@ with tab2:
                 "symmetry",
             ]
             columns_lower = [str(c).lower() for c in raw_df.columns]
-            
+
             # Check how many standard breast cancer feature keywords are present
             keyword_matches = sum(
                 any(kw in col for col in columns_lower)
@@ -398,6 +398,7 @@ with tab2:
             st.success("✅ Valid Breast Cancer Dataset Verified Successfully!")
             st.write("### Dataset Preview:")
             st.dataframe(raw_df.head())
+
             # ---------------------------------------------------------
             # GENERALIZED PREPROCESSING & TARGET SELECTION
             # ---------------------------------------------------------
@@ -435,7 +436,6 @@ with tab2:
                 with st.spinner(
                     "Processing dataset, training ML models, and generating diagnostic charts..."
                 ):
-
                     # Drop irrelevant IDs/Metadata dynamically
                     id_like_cols = [
                         c
@@ -452,7 +452,9 @@ with tab2:
                     proc_df = proc_df.loc[y_raw.index]
 
                     le = LabelEncoder()
-                    y = le.fit_transform(proc_df[target_col].astype(str).str.strip())
+                    y = le.fit_transform(
+                        proc_df[target_col].astype(str).str.strip()
+                    )
                     unique_classes = np.unique(y)
 
                     if len(unique_classes) < 2:
@@ -481,9 +483,10 @@ with tab2:
                     # 1. FEATURE CORRELATION MATRIX (Top Correlated Features)
                     # ---------------------------------------------------------
                     st.markdown("---")
-                    st.header("📊 Feature Correlation Matrix (Top Correlated Features)")
+                    st.header(
+                        "📊 Feature Correlation Matrix (Top Correlated Features)"
+                    )
 
-                    # Automatically select up to 12 features most strongly correlated with the target
                     n_features_to_show = min(12, len(corr_df.columns))
                     top_corr_features = (
                         corr_df.corr()[target_col]
@@ -512,6 +515,7 @@ with tab2:
                     plt.yticks(rotation=0)
                     st.pyplot(fig_corr)
                     plt.close(fig_corr)
+
                     # ---------------------------------------------------------
                     # 2. FEATURE DISTRIBUTIONS BY DIAGNOSIS (BOX PLOTS)
                     # ---------------------------------------------------------
@@ -541,12 +545,20 @@ with tab2:
                             box_df[target_col]
                         )
 
+                        box_palette = (
+                            ["#3e647d", "#41ab79"]
+                            if len(le.classes_) == 2
+                            else sns.color_palette(
+                                "Set2", len(le.classes_)
+                            )
+                        )
+
                         for idx, feat in enumerate(plot_features):
                             sns.boxplot(
                                 data=box_df,
                                 x="Diagnosis_Label",
                                 y=feat,
-                                palette=["#3e647d", "#41ab79"],
+                                palette=box_palette,
                                 ax=axes_box[idx],
                             )
                             axes_box[idx].set_title(
@@ -574,7 +586,9 @@ with tab2:
                         .abs()
                         .sort_values(ascending=False)
                     )
-                    top_features = corrs.index[1 : min(6, len(corrs))].tolist()
+                    top_features = corrs.index[
+                        1 : min(6, len(corrs))
+                    ].tolist()
 
                     if len(top_features) >= 2:
                         pair_df = corr_df[top_features + [target_col]].copy()
@@ -589,6 +603,7 @@ with tab2:
                             y=1.02,
                         )
                         st.pyplot(pair_fig)
+                        plt.close(pair_fig.fig)
 
                     # ---------------------------------------------------------
                     # 4. TRAIN AND EVALUATE ML MODELS
@@ -646,6 +661,19 @@ with tab2:
                         "🔍 Individual Model Performance Diagnostics (Confusion Matrices & ROC Curves)"
                     )
 
+                    cm_mode = st.radio(
+                        "Confusion Matrix Display Mode",
+                        options=[
+                            "Counts + Row % (Recall)",
+                            "Raw Counts Only",
+                            "Normalized by True Class (%)",
+                            "Normalized Overall (%)",
+                        ],
+                        horizontal=True,
+                    )
+
+                    class_labels = [str(c) for c in le.classes_]
+
                     for m_name, (m_obj, use_scaled) in models.items():
                         X_tr = X_train_scaled if use_scaled else X_train
                         X_te = X_test_scaled if use_scaled else X_test
@@ -696,36 +724,133 @@ with tab2:
                             except Exception:
                                 roc_auc = np.nan
 
-                        results_list.append(
-                            {
-                                "Model": m_name,
-                                "Accuracy": acc,
-                                "Precision": prec,
-                                "Recall": rec,
-                                "F1-Score": f1,
-                                "ROC-AUC": roc_auc,
-                            }
-                        )
+                        cm = confusion_matrix(y_test, y_pred)
+                        row_dict = {
+                            "Model": m_name,
+                            "Accuracy": acc,
+                            "Precision": prec,
+                            "Recall": rec,
+                            "F1-Score": f1,
+                            "ROC-AUC": roc_auc,
+                        }
+
+                        if cm.shape == (2, 2):
+                            tn, fp, fn, tp = cm.ravel()
+                            row_dict.update(
+                                {
+                                    "TN": int(tn),
+                                    "FP": int(fp),
+                                    "FN": int(fn),
+                                    "TP": int(tp),
+                                }
+                            )
+
+                        results_list.append(row_dict)
 
                         st.subheader(f"Model: {m_name}")
                         col_cm, col_roc = st.columns(2)
 
                         with col_cm:
-                            cm = confusion_matrix(y_test, y_pred)
-                            fig_cm, ax_cm = plt.subplots(figsize=(5, 4))
+                            cm_row_pct = (
+                                cm
+                                / np.maximum(
+                                    cm.sum(axis=1, keepdims=True), 1
+                                )
+                            ) * 100
+                            cm_all_pct = cm / max(cm.sum(), 1) * 100
+
+                            if cm_mode == "Raw Counts Only":
+                                heat_data = cm
+                                fmt = "d"
+                                annot_data = True
+                                cbar_label = "Count"
+                                cmap_name = "coolwarm"
+                            elif cm_mode == "Normalized by True Class (%)":
+                                heat_data = cm_row_pct
+                                fmt = ".1f"
+                                annot_data = True
+                                cbar_label = "Row %"
+                                cmap_name = "Reds"
+                            elif cm_mode == "Normalized Overall (%)":
+                                heat_data = cm_all_pct
+                                fmt = ".1f"
+                                annot_data = True
+                                cbar_label = "Overall %"
+                                cmap_name = "Reds"
+                            else:  # Counts + Row % (Recall)
+                                heat_data = cm_row_pct
+                                fmt = ""
+                                cbar_label = "Row %"
+                                cmap_name = "Reds"
+                                role_tags = (
+                                    np.array([["TN", "FP"], ["FN", "TP"]])
+                                    if cm.shape == (2, 2)
+                                    else None
+                                )
+                                annot_data = np.empty_like(cm, dtype=object)
+                                for r in range(cm.shape[0]):
+                                    for c in range(cm.shape[1]):
+                                        tag = (
+                                            f"\n({role_tags[r, c]})"
+                                            if role_tags is not None
+                                            else ""
+                                        )
+                                        annot_data[r, c] = (
+                                            f"{cm[r, c]}\n{cm_row_pct[r, c]:.1f}%{tag}"
+                                        )
+
+                            fig_cm, ax_cm = plt.subplots(figsize=(5.6, 4.4))
                             sns.heatmap(
-                                cm,
-                                annot=True,
-                                fmt="d",
-                                cmap="coolwarm",
-                                cbar=True,
+                                heat_data,
+                                annot=annot_data,
+                                fmt=fmt,
+                                cmap=cmap_name,
+                                xticklabels=class_labels,
+                                yticklabels=class_labels,
+                                cbar_kws={"label": cbar_label},
+                                linewidths=0.8,
+                                linecolor="#ffffff",
                                 ax=ax_cm,
                             )
-                            ax_cm.set_title(f"Confusion Matrix - {m_name}")
-                            ax_cm.set_xlabel("Predicted Label")
-                            ax_cm.set_ylabel("True Label")
+                            ax_cm.set_title(
+                                f"Confusion Matrix — {m_name}",
+                                fontsize=11,
+                                pad=10,
+                            )
+                            ax_cm.set_xlabel("Predicted Diagnosis")
+                            ax_cm.set_ylabel("Actual Diagnosis")
                             st.pyplot(fig_cm)
+
+                            buf_cm = io.BytesIO()
+                            fig_cm.savefig(
+                                buf_cm,
+                                format="png",
+                                dpi=300,
+                                bbox_inches="tight",
+                            )
+                            buf_cm.seek(0)
                             plt.close(fig_cm)
+
+                            if cm.shape == (2, 2):
+                                tn, fp, fn, tp = cm.ravel()
+                                sensitivity = (
+                                    tp / (tp + fn) if (tp + fn) else 0.0
+                                )
+                                specificity = (
+                                    tn / (tn + fp) if (tn + fp) else 0.0
+                                )
+                                st.caption(
+                                    f"TP: {tp} | TN: {tn} | **FN (Missed): {fn}** | FP: {fp} "
+                                    f"— Sensitivity: {sensitivity:.1%}, Specificity: {specificity:.1%}"
+                                )
+
+                            st.download_button(
+                                label=f"⬇️ Download {m_name} CM (PNG)",
+                                data=buf_cm,
+                                file_name=f"cm_{m_name.lower().replace(' ', '_')}.png",
+                                mime="image/png",
+                                key=f"dl_cm_{m_name}",
+                            )
 
                         with col_roc:
                             fig_roc, ax_roc = plt.subplots(figsize=(5.5, 4))
