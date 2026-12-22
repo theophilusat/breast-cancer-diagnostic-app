@@ -764,24 +764,20 @@ with tab2:
                                 fmt = "d"
                                 annot_data = True
                                 cbar_label = "Count"
-                                cmap_name = "coolwarm"
                             elif cm_mode == "Normalized by True Class (%)":
                                 heat_data = cm_row_pct
                                 fmt = ".1f"
                                 annot_data = True
                                 cbar_label = "Row %"
-                                cmap_name = "Reds"
                             elif cm_mode == "Normalized Overall (%)":
                                 heat_data = cm_all_pct
                                 fmt = ".1f"
                                 annot_data = True
                                 cbar_label = "Overall %"
-                                cmap_name = "Reds"
                             else:  # Counts + Row % (Recall)
                                 heat_data = cm_row_pct
                                 fmt = ""
                                 cbar_label = "Row %"
-                                cmap_name = "Reds"
                                 role_tags = (
                                     np.array([["TN", "FP"], ["FN", "TP"]])
                                     if cm.shape == (2, 2)
@@ -804,7 +800,7 @@ with tab2:
                                 heat_data,
                                 annot=annot_data,
                                 fmt=fmt,
-                                cmap=cmap_name,
+                                cmap="coolwarm",
                                 xticklabels=class_labels,
                                 yticklabels=class_labels,
                                 cbar_kws={"label": cbar_label},
@@ -938,76 +934,3 @@ with tab2:
                     ax_comp.set_xlabel("Classifier Model")
                     ax_comp.set_title(
                         "Comparative Performance Analysis Across ML Models",
-                        fontsize=14,
-                        pad=10,
-                    )
-
-                    st.pyplot(fig_comp)
-                    plt.close(fig_comp)
-
-                    # ---------------------------------------------------------
-                    # 6. BEST FITTED MODEL SELECTION DISPLAY
-                    # ---------------------------------------------------------
-                    st.markdown("---")
-                    st.header("🏆 Best Fitted Model Selection")
-
-                    best_model_row = df_results.sort_values(
-                        by=["ROC-AUC", "F1-Score"], ascending=False
-                    ).iloc[0]
-                    best_model_name = best_model_row["Model"]
-                    st.success(
-                        f"**Recommended Best Model for Your Dataset:** `{best_model_name}`\n\n"
-                        f"- **F1-Score:** `{best_model_row['F1-Score']:.4f}`\n"
-                        f"- **Accuracy:** `{best_model_row['Accuracy']:.4f}`\n"
-                        f"- **Precision:** `{best_model_row['Precision']:.4f}`\n"
-                        f"- **Recall:** `{best_model_row['Recall']:.4f}`\n"
-                        f"- **ROC-AUC Score:** `{best_model_row['ROC-AUC'] if not np.isnan(best_model_row['ROC-AUC']) else 'N/A'}`"
-                    )
-
-                    st.subheader("Summary Performance Table")
-                    st.dataframe(
-                        df_results.style.highlight_max(
-                            axis=0, color="lightgreen"
-                        )
-                    )
-
-                    # ---------------------------------------------------------
-                    # 7. BATCH PREDICTIONS & CSV EXPORT
-                    # ---------------------------------------------------------
-                    st.markdown("---")
-                    st.header("📋 Batch Patient Predictions Output")
-
-                    best_fitted_obj = models[best_model_name][0]
-                    use_scaled = models[best_model_name][1]
-                    X_input = scaler.transform(X) if use_scaled else X
-
-                    preds = best_fitted_obj.predict(X_input)
-                    probs = (
-                        best_fitted_obj.predict_proba(X_input)
-                        if hasattr(best_fitted_obj, "predict_proba")
-                        else None
-                    )
-
-                    results_df = raw_df.copy()
-                    results_df["Model Prediction"] = le.inverse_transform(
-                        preds
-                    )
-
-                    if probs is not None and len(unique_classes) == 2:
-                        results_df["Positive Class Probability (%)"] = (
-                            np.round(probs[:, 1] * 100, 2)
-                        )
-
-                    st.dataframe(results_df.head(10))
-
-                    csv_buffer = io.StringIO()
-                    results_df.to_csv(csv_buffer, index=False)
-                    st.download_button(
-                        label="📥 Download Predictions CSV",
-                        data=csv_buffer.getvalue(),
-                        file_name="breast_cancer_predictions.csv",
-                        mime="text/csv",
-                    )
-
-        except Exception as e:
-            st.error(f"Error processing the file: {e}")
