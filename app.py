@@ -205,7 +205,6 @@ plt.rcParams.update(
         "font.family": "sans-serif",
     }
 )
-
 # =========================================================
 # TAB 1: SINGLE PATIENT DIAGNOSTIC
 # =========================================================
@@ -268,80 +267,111 @@ with tab1:
     if submit_button:
         if default_model is None or not feature_cols:
             st.error(
-                "Pre-trained model artifacts not found. Please upload a dataset in Tab 2 to run evaluations."
+                "Pre-trained model artifacts not found. Ensure "
+                "`breast_cancer_model.pkl`, `scaler.pkl`, and `feature_columns.pkl` "
+                "are in the same folder as your app, or upload a dataset in Tab 2."
             )
         else:
-            input_dict = {
-                "Age": [age],
-                "Tumor Size (cm)": [tumor_size],
-                "Inv-Nodes": [inv_nodes],
-                "Metastasis": [metastasis],
-                "History": [history],
-                "Menopause": [menopause],
-            }
-            df_input = pd.DataFrame(input_dict)
+            try:
+                input_dict = {
+                    "Age": [age],
+                    "Tumor Size (cm)": [tumor_size],
+                    "Inv-Nodes": [inv_nodes],
+                    "Metastasis": [metastasis],
+                    "History": [history],
+                    "Menopause": [menopause],
+                }
+                df_input = pd.DataFrame(input_dict)
 
-            for col in feature_cols:
-                if "Breast_" in col:
-                    side = col.replace("Breast_", "").strip()
-                    df_input[col] = 1 if breast_side == side else 0
-                elif "Breast Quadrant_" in col:
-                    quad = col.replace("Breast Quadrant_", "").strip()
-                    df_input[col] = 1 if quadrant == quad else 0
+                # One-hot encode categorical columns to match feature_cols
+                for col in feature_cols:
+                    if col.startswith("Breast Quadrant_"):
+                        quad = col.replace("Breast Quadrant_", "").strip()
+                        df_input[col] = (
+                            1 if quadrant.strip().lower() == quad.lower() else 0
+                        )
+                    elif col.startswith("Breast_"):
+                        side = col.replace("Breast_", "").strip()
+                        df_input[col] = (
+                            1 if breast_side.strip().lower() == side.lower() else 0
+                        )
 
-            for col in feature_cols:
-                if col not in df_input.columns:
-                    df_input[col] = 0
+                # Ensure every expected feature column exists in exact order
+                for col in feature_cols:
+                    if col not in df_input.columns:
+                        df_input[col] = 0
 
-            df_input = df_input[feature_cols]
-            prediction = default_model.predict(df_input)[0]
-            probabilities = default_model.predict_proba(df_input)[0]
+                df_input = df_input[feature_cols].astype(float)
 
-            st.markdown("---")
-            st.markdown("### 📊 Diagnostic Output")
-
-            m_col1, m_col2 = st.columns(2)
-            card_class = (
-                "diagnostic-card-malignant"
-                if prediction == 1
-                else "diagnostic-card-benign"
-            )
-            val_class = (
-                "metric-value-malignant"
-                if prediction == 1
-                else "metric-value-benign"
-            )
-            result_text = "MALIGNANT" if prediction == 1 else "BENIGN"
-
-            with m_col1:
-                st.markdown(
-                    f"""
-                    <div class="{card_class}">
-                        <div class="metric-title">Predicted Diagnosis</div>
-                        <div class="{val_class}">{result_text}</div>
-                    </div>
-                """,
-                    unsafe_allow_html=True,
+                # Apply saved scaler if available
+                X_ready = (
+                    default_scaler.transform(df_input)
+                    if default_scaler is not None
+                    else df_input
                 )
 
-            with m_col2:
-                st.markdown(
-                    f"""
-                    <div class="{card_class}">
-                        <div class="metric-title">Confidence Score</div>
-                        <div class="{val_class}">{max(probabilities)*100:.1f}%</div>
-                    </div>
-                """,
-                    unsafe_allow_html=True,
+                prediction = default_model.predict(X_ready)[0]
+
+                if hasattr(default_model, "predict_proba"):
+                    probabilities = default_model.predict_proba(X_ready)[0]
+                else:
+                    probabilities = None
+
+                st.markdown("---")
+                st.markdown("### 📊 Diagnostic Output")
+
+                m_col1, m_col2 = st.columns(2)
+                card_class = (
+                    "diagnostic-card-malignant"
+                    if prediction == 1
+                    else "diagnostic-card-benign"
                 )
+                val_class = (
+                    "metric-value-malignant"
+                    if prediction == 1
+                    else "metric-value-benign"
+                )
+                result_text = "MALIGNANT" if prediction == 1 else "BENIGN"
 
-            st.write("")
-            res_col1, res_col2 = st.columns(2)
-            res_col1.metric("Benign Probability", f"{probabilities[0]*100:.1f}%")
-            res_col2.metric(
-                "Malignant Probability", f"{probabilities[1]*100:.1f}%"
-            )
+                with m_col1:
+                    st.markdown(
+                        f"""
+                        <div class="{card_class}">
+                            <div class="metric-title">Predicted Diagnosis</div>
+                            <div class="{val_class}">{result_text}</div>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
 
+                with m_col2:
+                    conf_text = (
+                        f"{max(probabilities)*100:.1f}%"
+                        if probabilities is not None
+                        else "N/A"
+                    )
+                    st.markdown(
+                        f"""
+                        <div class="{card_class}">
+                            <div class="metric-title">Confidence Score</div>
+                            <div class="{val_class}">{conf_text}</div>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
+
+                if probabilities is not None and len(probabilities) >= 2:
+                    st.write("")
+                    res_col1, res_col2 = st.columns(2)
+                    res_col1.metric(
+                        "Benign Probability", f"{probabilities[0]*100:.1f}%"
+                    )
+                    res_col2.metric(
+                        "Malignant Probability", f"{probabilities[1]*100:.1f}%"
+                    )
+
+            except Exception as e:
+                st.error(f"Error running diagnostic prediction: {e}")
 # =========================================================
 # TAB 2: BATCH DATASET PREDICTION & MODEL COMPARISON
 # =========================================================
