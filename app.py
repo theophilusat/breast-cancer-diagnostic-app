@@ -251,7 +251,9 @@ with tab1:
                 options=[0, 1],
                 format_func=lambda x: "Yes (1)" if x == 1 else "No (0)",
             )
-            breast_side = st.selectbox("Breast Anatomy", options=["Left", "Right"])
+            breast_side = st.selectbox(
+                "Breast Anatomy", options=["Left", "Right"]
+            )
             quadrant = st.selectbox(
                 "Anatomical Quadrant",
                 options=[
@@ -267,11 +269,10 @@ with tab1:
         )
 
     if submit_button:
-        if default_model is None or not feature_cols:
+        if active_model is None or not active_feature_cols:
             st.error(
-                "Pre-trained model artifacts not found. Ensure "
-                "`breast_cancer_model.pkl`, `scaler.pkl`, and `feature_columns.pkl` "
-                "are in the same folder as your app, or upload a dataset in Tab 2."
+                "Pre-trained model artifacts not found. Upload a dataset in Tab 2 to train and save a model, or place "
+                "`breast_cancer_model.pkl`, `scaler.pkl`, and `feature_columns.pkl` in the app directory."
             )
         else:
             try:
@@ -285,39 +286,40 @@ with tab1:
                 }
                 df_input = pd.DataFrame(input_dict)
 
-                # One-hot encode categorical columns to match feature_cols
-                for col in feature_cols:
+                for col in active_feature_cols:
                     if col.startswith("Breast Quadrant_"):
                         quad = col.replace("Breast Quadrant_", "").strip()
                         df_input[col] = (
-                            1 if quadrant.strip().lower() == quad.lower() else 0
+                            1
+                            if quadrant.strip().lower() == quad.lower()
+                            else 0
                         )
                     elif col.startswith("Breast_"):
                         side = col.replace("Breast_", "").strip()
                         df_input[col] = (
-                            1 if breast_side.strip().lower() == side.lower() else 0
+                            1
+                            if breast_side.strip().lower() == side.lower()
+                            else 0
                         )
 
-                # Ensure every expected feature column exists in exact order
-                for col in feature_cols:
+                for col in active_feature_cols:
                     if col not in df_input.columns:
                         df_input[col] = 0
 
-                df_input = df_input[feature_cols].astype(float)
+                df_input = df_input[active_feature_cols].astype(float)
 
-                # Apply saved scaler if available
                 X_ready = (
-                    default_scaler.transform(df_input)
-                    if default_scaler is not None
+                    active_scaler.transform(df_input)
+                    if active_scaler is not None
                     else df_input
                 )
 
-                prediction = default_model.predict(X_ready)[0]
-
-                if hasattr(default_model, "predict_proba"):
-                    probabilities = default_model.predict_proba(X_ready)[0]
-                else:
-                    probabilities = None
+                prediction = active_model.predict(X_ready)[0]
+                probabilities = (
+                    active_model.predict_proba(X_ready)[0]
+                    if hasattr(active_model, "predict_proba")
+                    else None
+                )
 
                 st.markdown("---")
                 st.markdown("### 📊 Diagnostic Output")
@@ -369,8 +371,14 @@ with tab1:
                         "Benign Probability", f"{probabilities[0]*100:.1f}%"
                     )
                     res_col2.metric(
-                        "Malignant Probability", f"{probabilities[1]*100:.1f}%"
+                        "Malignant Probability",
+                        f"{probabilities[1]*100:.1f}%",
                     )
+
+                model_label = st.session_state.get(
+                    "active_model_name", "Pre-trained Model"
+                )
+                st.caption(f"Prediction generated using: **{model_label}**")
 
             except Exception as e:
                 st.error(f"Error running diagnostic prediction: {e}")
