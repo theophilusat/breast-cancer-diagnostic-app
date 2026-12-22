@@ -281,38 +281,80 @@ with tab1:
             }
             df_input = pd.DataFrame(input_dict)
 
+            # Case/whitespace-safe dummy encoding aligned to feature_cols
+            breast_side_norm = breast_side.strip().lower()
+            quadrant_norm = quadrant.strip().lower()
+
             for col in feature_cols:
-                if "Breast_" in col:
-                    side = col.replace("Breast_", "").strip()
-                    df_input[col] = 1 if breast_side == side else 0
-                elif "Breast Quadrant_" in col:
-                    quad = col.replace("Breast Quadrant_", "").strip()
-                    df_input[col] = 1 if quadrant == quad else 0
+                col_clean = col.strip()
+                if col_clean.startswith("Breast_"):
+                    side = col_clean.replace("Breast_", "", 1).strip().lower()
+                    df_input[col] = 1 if breast_side_norm == side else 0
+                elif col_clean.startswith("Breast Quadrant_"):
+                    quad = col_clean.replace("Breast Quadrant_", "", 1).strip().lower()
+                    df_input[col] = 1 if quadrant_norm == quad else 0
 
             for col in feature_cols:
                 if col not in df_input.columns:
                     df_input[col] = 0
 
-            df_input = df_input[feature_cols]
-            prediction = default_model.predict(df_input)[0]
-            probabilities = default_model.predict_proba(df_input)[0]
+            df_input = df_input[feature_cols].astype(float)
+
+            # Apply fitted scaler when available
+            if default_scaler is not None:
+                try:
+                    X_in = default_scaler.transform(df_input)
+                except Exception:
+                    X_in = default_scaler.transform(df_input.to_numpy())
+            else:
+                X_in = df_input
+
+            prediction = default_model.predict(X_in)[0]
+            probabilities = (
+                default_model.predict_proba(X_in)[0]
+                if hasattr(default_model, "predict_proba")
+                else None
+            )
+
+            # Resolve class indices safely (handles binary/reordered classes_)
+            model_classes = getattr(default_model, "classes_", None)
+            benign_prob = None
+            malignant_prob = None
+            confidence_score = None
+
+            if probabilities is not None:
+                if model_classes is not None:
+                    class_to_prob = {
+                        str(cls).strip().lower(): float(prob)
+                        for cls, prob in zip(model_classes, probabilities)
+                    }
+                    benign_prob = class_to_prob.get("benign", class_to_prob.get("0"))
+                    malignant_prob = class_to_prob.get(
+                        "malignant", class_to_prob.get("1")
+                    )
+                if benign_prob is None and len(probabilities) >= 1:
+                    benign_prob = float(probabilities[0])
+                if malignant_prob is None and len(probabilities) >= 2:
+                    malignant_prob = float(probabilities[1])
+                confidence_score = float(np.max(probabilities))
+
+            is_malignant = str(prediction).strip().lower() in {"1", "malignant"}
+            result_text = "MALIGNANT" if is_malignant else "BENIGN"
+            card_class = (
+                "diagnostic-card-malignant"
+                if is_malignant
+                else "diagnostic-card-benign"
+            )
+            val_class = (
+                "metric-value-malignant"
+                if is_malignant
+                else "metric-value-benign"
+            )
 
             st.markdown("---")
             st.markdown("### 📊 Diagnostic Output")
 
             m_col1, m_col2 = st.columns(2)
-            card_class = (
-                "diagnostic-card-malignant"
-                if prediction == 1
-                else "diagnostic-card-benign"
-            )
-            val_class = (
-                "metric-value-malignant"
-                if prediction == 1
-                else "metric-value-benign"
-            )
-            result_text = "MALIGNANT" if prediction == 1 else "BENIGN"
-
             with m_col1:
                 st.markdown(
                     f"""
@@ -325,11 +367,16 @@ with tab1:
                 )
 
             with m_col2:
+                conf_display = (
+                    f"{confidence_score * 100:.1f}%"
+                    if confidence_score is not None
+                    else "N/A"
+                )
                 st.markdown(
                     f"""
                     <div class="{card_class}">
                         <div class="metric-title">Confidence Score</div>
-                        <div class="{val_class}">{max(probabilities)*100:.1f}%</div>
+                        <div class="{val_class}">{conf_display}</div>
                     </div>
                 """,
                     unsafe_allow_html=True,
@@ -337,11 +384,16 @@ with tab1:
 
             st.write("")
             res_col1, res_col2 = st.columns(2)
-            res_col1.metric("Benign Probability", f"{probabilities[0]*100:.1f}%")
-            res_col2.metric(
-                "Malignant Probability", f"{probabilities[1]*100:.1f}%"
+            res_col1.metric(
+                "Benign Probability",
+                f"{benign_prob * 100:.1f}%" if benign_prob is not None else "N/A",
             )
-
+            res_col2.metric(
+                "Malignant Probability",
+                f"{malignant_prob * 100:.1f}%"
+                if malignant_prob is not None
+                else "N/A",
+            )
 # =========================================================
 # TAB 2: BATCH DATASET PREDICTION & MODEL COMPARISON
 # =========================================================
