@@ -183,7 +183,9 @@ try:
     default_model, default_scaler, feature_cols = load_assets()
 except Exception:
     default_model, default_scaler, feature_cols = None, None, []
-
+active_model = st.session_state.get("active_model", default_model)
+active_scaler = st.session_state.get("active_scaler", default_scaler)
+active_feature_cols = st.session_state.get("active_feature_cols", feature_cols)
 # Application Navigation Tabs
 tab1, tab2, = st.tabs(
     [
