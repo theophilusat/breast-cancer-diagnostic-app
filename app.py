@@ -1041,3 +1041,24 @@ with tab2:
 
         except Exception as e:
             st.error(f"Error processing the file: {e}")
+            best_fitted_obj = models[best_model_name][0]
+best_use_scaled = models[best_model_name][1]
+active_scaler = scaler if best_use_scaled else None
+feature_cols_saved = list(X_df.columns)
+
+# Immediate in-app handoff to Tab 1
+st.session_state["active_model"] = best_fitted_obj
+st.session_state["active_scaler"] = active_scaler
+st.session_state["active_feature_cols"] = feature_cols_saved
+st.session_state["active_model_name"] = best_model_name
+
+# Local disk export (persists across restarts only if committed to Git)
+joblib.dump(best_fitted_obj, "breast_cancer_model.pkl")
+joblib.dump(active_scaler, "scaler.pkl")
+joblib.dump(feature_cols_saved, "feature_columns.pkl")
+load_assets.clear()
+
+st.info(
+    f"💾 Saved **{best_model_name}** artifacts (`breast_cancer_model.pkl`, "
+    "`scaler.pkl`, `feature_columns.pkl`) for Tab 1."
+)
