@@ -232,14 +232,18 @@ with tab1:
             metastasis = st.selectbox(
                 "Metastasis Status",
                 options=[0, 1],
-                format_func=lambda x: "Present (1)" if x == 1 else "Absent (0)",
+                format_func=lambda x: (
+                    "Present (1)" if x == 1 else "Absent (0)"
+                ),
             )
 
         with col2:
             history = st.selectbox(
                 "Family History",
                 options=[0, 1],
-                format_func=lambda x: "Positive (1)" if x == 1 else "Negative (0)",
+                format_func=lambda x: (
+                    "Positive (1)" if x == 1 else "Negative (0)"
+                ),
             )
             menopause = st.selectbox(
                 "Menopause Status",
@@ -257,62 +261,41 @@ with tab1:
                 ],
             )
 
-        submit_button = st.form_submit_button(label="⚡ Run Diagnostic Analysis")
+        submit_button = st.form_submit_button(
+            label="⚡ Run Diagnostic Analysis"
+        )
 
     if submit_button:
-        if default_model is None or default_scaler is None or not feature_cols:
+        if default_model is None or not feature_cols:
             st.error(
-                "Pre-trained model artifacts not found. Please verify `breast_cancer_model.pkl`, `scaler.pkl`, and `feature_columns.pkl` or upload a dataset in Tab 2."
+                "Pre-trained model artifacts not found. Please upload a dataset in Tab 2 to run evaluations."
             )
         else:
-            input_data = {
-                "Age": age,
-                "Tumor Size (cm)": tumor_size,
-                "Inv-Nodes": inv_nodes,
-                "Metastasis": metastasis,
-                "History": history,
-                "Menopause": menopause,
+            input_dict = {
+                "Age": [age],
+                "Tumor Size (cm)": [tumor_size],
+                "Inv-Nodes": [inv_nodes],
+                "Metastasis": [metastasis],
+                "History": [history],
+                "Menopause": [menopause],
             }
+            df_input = pd.DataFrame(input_dict)
 
-            # Populate dummy-encoded anatomy columns to match training alignment
             for col in feature_cols:
-                if col in input_data:
-                    continue
                 if "Breast_" in col:
                     side = col.replace("Breast_", "").strip()
-                    input_data[col] = 1 if breast_side == side else 0
+                    df_input[col] = 1 if breast_side == side else 0
                 elif "Breast Quadrant_" in col:
                     quad = col.replace("Breast Quadrant_", "").strip()
-                    input_data[col] = 1 if quadrant == quad else 0
-                else:
-                    input_data[col] = 0
+                    df_input[col] = 1 if quadrant == quad else 0
 
-            # Align, scale, and re-wrap with feature names to avoid sklearn warnings
-            features_df = pd.DataFrame([input_data])[feature_cols]
-            X_scaled = pd.DataFrame(
-                default_scaler.transform(features_df),
-                columns=feature_cols,
-                index=features_df.index,
-            )
+            for col in feature_cols:
+                if col not in df_input.columns:
+                    df_input[col] = 0
 
-            prediction = int(default_model.predict(X_scaled)[0])
-            probabilities = default_model.predict_proba(X_scaled)[0]
-
-            class_label = "Malignant" if prediction == 1 else "Benign"
-            confidence = float(probabilities[prediction]) * 100
-
-            # Safe probability lookup in case model classes are ordered non-standardly
-            classes = list(getattr(default_model, "classes_", [0, 1]))
-            benign_prob = (
-                float(probabilities[classes.index(0)]) * 100
-                if 0 in classes
-                else float(probabilities[0]) * 100
-            )
-            malignant_prob = (
-                float(probabilities[classes.index(1)]) * 100
-                if 1 in classes
-                else float(probabilities[min(1, len(probabilities) - 1)]) * 100
-            )
+            df_input = df_input[feature_cols]
+            prediction = default_model.predict(df_input)[0]
+            probabilities = default_model.predict_proba(df_input)[0]
 
             st.markdown("---")
             st.markdown("### 📊 Diagnostic Output")
@@ -328,15 +311,16 @@ with tab1:
                 if prediction == 1
                 else "metric-value-benign"
             )
+            result_text = "MALIGNANT" if prediction == 1 else "BENIGN"
 
             with m_col1:
                 st.markdown(
                     f"""
                     <div class="{card_class}">
                         <div class="metric-title">Predicted Diagnosis</div>
-                        <div class="{val_class}">{class_label.upper()}</div>
+                        <div class="{val_class}">{result_text}</div>
                     </div>
-                    """,
+                """,
                     unsafe_allow_html=True,
                 )
 
@@ -345,19 +329,19 @@ with tab1:
                     f"""
                     <div class="{card_class}">
                         <div class="metric-title">Confidence Score</div>
-                        <div class="{val_class}">{confidence:.1f}%</div>
+                        <div class="{val_class}">{max(probabilities)*100:.1f}%</div>
                     </div>
-                    """,
+                """,
                     unsafe_allow_html=True,
                 )
 
             st.write("")
             res_col1, res_col2 = st.columns(2)
-            res_col1.metric("Benign Probability", f"{benign_prob:.1f}%")
-            res_col2.metric("Malignant Probability", f"{malignant_prob:.1f}%")
+            res_col1.metric("Benign Probability", f"{probabilities[0]*100:.1f}%")
+            res_col2.metric(
+                "Malignant Probability", f"{probabilities[1]*100:.1f}%"
+            )
 
-            with st.expander("Inspect Aligned & Scaled Feature Vector"):
-                st.dataframe(X_scaled, use_container_width=True)
 # =========================================================
 # TAB 2: BATCH DATASET PREDICTION & MODEL COMPARISON
 # =========================================================
