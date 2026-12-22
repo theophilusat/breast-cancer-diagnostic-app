@@ -183,9 +183,7 @@ try:
     default_model, default_scaler, feature_cols = load_assets()
 except Exception:
     default_model, default_scaler, feature_cols = None, None, []
-active_model = st.session_state.get("active_model", default_model)
-active_scaler = st.session_state.get("active_scaler", default_scaler)
-active_feature_cols = st.session_state.get("active_feature_cols", feature_cols)
+
 # Application Navigation Tabs
 tab1, tab2, = st.tabs(
     [
@@ -207,6 +205,7 @@ plt.rcParams.update(
         "font.family": "sans-serif",
     }
 )
+
 # =========================================================
 # TAB 1: SINGLE PATIENT DIAGNOSTIC
 # =========================================================
@@ -251,9 +250,7 @@ with tab1:
                 options=[0, 1],
                 format_func=lambda x: "Yes (1)" if x == 1 else "No (0)",
             )
-            breast_side = st.selectbox(
-                "Breast Anatomy", options=["Left", "Right"]
-            )
+            breast_side = st.selectbox("Breast Anatomy", options=["Left", "Right"])
             quadrant = st.selectbox(
                 "Anatomical Quadrant",
                 options=[
@@ -269,119 +266,82 @@ with tab1:
         )
 
     if submit_button:
-        if active_model is None or not active_feature_cols:
+        if default_model is None or not feature_cols:
             st.error(
-                "Pre-trained model artifacts not found. Upload a dataset in Tab 2 to train and save a model, or place "
-                "`breast_cancer_model.pkl`, `scaler.pkl`, and `feature_columns.pkl` in the app directory."
+                "Pre-trained model artifacts not found. Please upload a dataset in Tab 2 to run evaluations."
             )
         else:
-            try:
-                input_dict = {
-                    "Age": [age],
-                    "Tumor Size (cm)": [tumor_size],
-                    "Inv-Nodes": [inv_nodes],
-                    "Metastasis": [metastasis],
-                    "History": [history],
-                    "Menopause": [menopause],
-                }
-                df_input = pd.DataFrame(input_dict)
+            input_dict = {
+                "Age": [age],
+                "Tumor Size (cm)": [tumor_size],
+                "Inv-Nodes": [inv_nodes],
+                "Metastasis": [metastasis],
+                "History": [history],
+                "Menopause": [menopause],
+            }
+            df_input = pd.DataFrame(input_dict)
 
-                for col in active_feature_cols:
-                    if col.startswith("Breast Quadrant_"):
-                        quad = col.replace("Breast Quadrant_", "").strip()
-                        df_input[col] = (
-                            1
-                            if quadrant.strip().lower() == quad.lower()
-                            else 0
-                        )
-                    elif col.startswith("Breast_"):
-                        side = col.replace("Breast_", "").strip()
-                        df_input[col] = (
-                            1
-                            if breast_side.strip().lower() == side.lower()
-                            else 0
-                        )
+            for col in feature_cols:
+                if "Breast_" in col:
+                    side = col.replace("Breast_", "").strip()
+                    df_input[col] = 1 if breast_side == side else 0
+                elif "Breast Quadrant_" in col:
+                    quad = col.replace("Breast Quadrant_", "").strip()
+                    df_input[col] = 1 if quadrant == quad else 0
 
-                for col in active_feature_cols:
-                    if col not in df_input.columns:
-                        df_input[col] = 0
+            for col in feature_cols:
+                if col not in df_input.columns:
+                    df_input[col] = 0
 
-                df_input = df_input[active_feature_cols].astype(float)
+            df_input = df_input[feature_cols]
+            prediction = default_model.predict(df_input)[0]
+            probabilities = default_model.predict_proba(df_input)[0]
 
-                X_ready = (
-                    active_scaler.transform(df_input)
-                    if active_scaler is not None
-                    else df_input
+            st.markdown("---")
+            st.markdown("### 📊 Diagnostic Output")
+
+            m_col1, m_col2 = st.columns(2)
+            card_class = (
+                "diagnostic-card-malignant"
+                if prediction == 1
+                else "diagnostic-card-benign"
+            )
+            val_class = (
+                "metric-value-malignant"
+                if prediction == 1
+                else "metric-value-benign"
+            )
+            result_text = "MALIGNANT" if prediction == 1 else "BENIGN"
+
+            with m_col1:
+                st.markdown(
+                    f"""
+                    <div class="{card_class}">
+                        <div class="metric-title">Predicted Diagnosis</div>
+                        <div class="{val_class}">{result_text}</div>
+                    </div>
+                """,
+                    unsafe_allow_html=True,
                 )
 
-                prediction = active_model.predict(X_ready)[0]
-                probabilities = (
-                    active_model.predict_proba(X_ready)[0]
-                    if hasattr(active_model, "predict_proba")
-                    else None
+            with m_col2:
+                st.markdown(
+                    f"""
+                    <div class="{card_class}">
+                        <div class="metric-title">Confidence Score</div>
+                        <div class="{val_class}">{max(probabilities)*100:.1f}%</div>
+                    </div>
+                """,
+                    unsafe_allow_html=True,
                 )
 
-                st.markdown("---")
-                st.markdown("### 📊 Diagnostic Output")
+            st.write("")
+            res_col1, res_col2 = st.columns(2)
+            res_col1.metric("Benign Probability", f"{probabilities[0]*100:.1f}%")
+            res_col2.metric(
+                "Malignant Probability", f"{probabilities[1]*100:.1f}%"
+            )
 
-                m_col1, m_col2 = st.columns(2)
-                card_class = (
-                    "diagnostic-card-malignant"
-                    if prediction == 1
-                    else "diagnostic-card-benign"
-                )
-                val_class = (
-                    "metric-value-malignant"
-                    if prediction == 1
-                    else "metric-value-benign"
-                )
-                result_text = "MALIGNANT" if prediction == 1 else "BENIGN"
-
-                with m_col1:
-                    st.markdown(
-                        f"""
-                        <div class="{card_class}">
-                            <div class="metric-title">Predicted Diagnosis</div>
-                            <div class="{val_class}">{result_text}</div>
-                        </div>
-                        """,
-                        unsafe_allow_html=True,
-                    )
-
-                with m_col2:
-                    conf_text = (
-                        f"{max(probabilities)*100:.1f}%"
-                        if probabilities is not None
-                        else "N/A"
-                    )
-                    st.markdown(
-                        f"""
-                        <div class="{card_class}">
-                            <div class="metric-title">Confidence Score</div>
-                            <div class="{val_class}">{conf_text}</div>
-                        </div>
-                        """,
-                        unsafe_allow_html=True,
-                    )
-
-                if probabilities is not None and len(probabilities) >= 2:
-                    st.write("")
-                    res_col1, res_col2 = st.columns(2)
-                    res_col1.metric(
-                        "Benign Probability", f"{probabilities[0]*100:.1f}%"
-                    )
-                    res_col2.metric(
-                        "Malignant Probability",
-                        f"{probabilities[1]*100:.1f}%",
-                    )
-
-                model_label = st.session_state.get(
-                    "active_model_name", "Pre-trained Model"
-                )
-                st.caption(f"Prediction generated using: **{model_label}**")
-
-            except Exception as e:
-                st.error(f"Error running diagnostic prediction: {e}")
 # =========================================================
 # TAB 2: BATCH DATASET PREDICTION & MODEL COMPARISON
 # =========================================================
@@ -1051,24 +1011,3 @@ with tab2:
 
         except Exception as e:
             st.error(f"Error processing the file: {e}")
-            best_fitted_obj = models[best_model_name][0]
-best_use_scaled = models[best_model_name][1]
-active_scaler = scaler if best_use_scaled else None
-feature_cols_saved = list(X_df.columns)
-
-# Immediate in-app handoff to Tab 1
-st.session_state["active_model"] = best_fitted_obj
-st.session_state["active_scaler"] = active_scaler
-st.session_state["active_feature_cols"] = feature_cols_saved
-st.session_state["active_model_name"] = best_model_name
-
-# Local disk export (persists across restarts only if committed to Git)
-joblib.dump(best_fitted_obj, "breast_cancer_model.pkl")
-joblib.dump(active_scaler, "scaler.pkl")
-joblib.dump(feature_cols_saved, "feature_columns.pkl")
-load_assets.clear()
-
-st.info(
-    f"💾 Saved **{best_model_name}** artifacts (`breast_cancer_model.pkl`, "
-    "`scaler.pkl`, `feature_columns.pkl`) for Tab 1."
-)
