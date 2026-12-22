@@ -380,13 +380,11 @@ with tab2:
             ]
             columns_lower = [str(c).lower() for c in raw_df.columns]
 
-            # Check how many standard breast cancer feature keywords are present
             keyword_matches = sum(
                 any(kw in col for col in columns_lower)
                 for kw in breast_cancer_keywords
             )
 
-            # Require at least 2 matching breast cancer indicators to pass
             if keyword_matches < 2:
                 st.error(
                     "❌ **Invalid Dataset Error:** This application is strictly restricted to **Breast Cancer datasets only**. "
@@ -405,7 +403,6 @@ with tab2:
             proc_df = raw_df.copy()
             proc_df.columns = proc_df.columns.str.strip()
 
-            # Identify candidate target columns
             potential_targets = [
                 c
                 for c in proc_df.columns
@@ -436,7 +433,6 @@ with tab2:
                 with st.spinner(
                     "Processing dataset, training ML models, and generating diagnostic charts..."
                 ):
-                    # Drop irrelevant IDs/Metadata dynamically
                     id_like_cols = [
                         c
                         for c in proc_df.columns
@@ -447,7 +443,6 @@ with tab2:
                         columns=id_like_cols, errors="ignore"
                     )
 
-                    # Encode Target Variable securely
                     y_raw = proc_df[target_col].dropna()
                     proc_df = proc_df.loc[y_raw.index]
 
@@ -463,19 +458,13 @@ with tab2:
                         )
                         st.stop()
 
-                    # Extract Feature Matrix (X) & Encode Categorical Variables
                     X_df = proc_df.drop(columns=[target_col])
-
-                    # Convert all object/string columns into numerical dummies
                     X_df = pd.get_dummies(X_df, drop_first=True, dtype=float)
-
-                    # Impute missing values
                     X_df = X_df.apply(pd.to_numeric, errors="coerce").fillna(
                         X_df.mean()
                     )
                     X_df = X_df.fillna(0)
 
-                    # Unified Numerical DataFrame for Analysis
                     corr_df = X_df.copy()
                     corr_df[target_col] = y
 
@@ -606,7 +595,7 @@ with tab2:
                         plt.close(pair_fig.fig)
 
                     # ---------------------------------------------------------
-                    # 4. TRAIN AND EVALUATE ML MODELS
+                    # 4. TRAIN, CROSS-VALIDATE & EVALUATE ML MODELS
                     # ---------------------------------------------------------
                     X = X_df.values
 
@@ -654,8 +643,6 @@ with tab2:
                         ),
                     }
 
-                    results_list = []
-
                     st.markdown("---")
                     st.header(
                         "🔍 Individual Model Performance Diagnostics (Confusion Matrices & ROC Curves)"
@@ -674,17 +661,92 @@ with tab2:
 
                     class_labels = [str(c) for c in le.classes_]
 
+                    n_splits = min(5, max(2, int(np.min(np.bincount(y_train)))))
+                    cv = StratifiedKFold(
+                        n_splits=n_splits, shuffle=True, random_state=42
+                    )
+                    scoring = {
+                        "acc": "accuracy",
+                        "prec": "precision_weighted",
+                        "rec": "recall_weighted",
+                        "f1": "f1_weighted",
+                        "roc_auc": (
+                            "roc_auc"
+                            if len(unique_classes) == 2
+                            else "roc_auc_ovr_weighted"
+                        ),
+                    }
+
+                    cv_rows = []
+                    holdout_rows = []
+
                     for m_name, (m_obj, use_scaled) in models.items():
+                        # 1) Leakage-free Stratified CV on training set only
+                        estimator_cv = (
+                            make_pipeline(StandardScaler(), clone(m_obj))
+                            if use_scaled
+                            else clone(m_obj)
+                        )
+                        try:
+                            cv_scores = cross_validate(
+                                estimator_cv,
+                                X_train,
+                                y_train,
+                                cv=cv,
+                                scoring=scoring,
+                                error_score=np.nan,
+                            )
+
+                            def fmt_mean_std(key):
+                                vals = cv_scores[f"test_{key}"]
+                                if np.all(np.isnan(vals)):
+                                    return "N/A"
+                                return (
+                                    f"{np.nanmean(vals):.4f} ± "
+                                    f"{np.nanstd(vals, ddof=1):.4f}"
+                                )
+
+                            cv_rows.append(
+                                {
+                                    "Model": m_name,
+                                    "CV Accuracy": fmt_mean_std("acc"),
+                                    "CV Precision": fmt_mean_std("prec"),
+                                    "CV Recall": fmt_mean_std("rec"),
+                                    "CV F1-Score": fmt_mean_std("f1"),
+                                    "CV ROC-AUC": fmt_mean_std("roc_auc"),
+                                    "_cv_roc_mean": float(
+                                        np.nanmean(cv_scores["test_roc_auc"])
+                                    ),
+                                    "_cv_f1_mean": float(
+                                        np.nanmean(cv_scores["test_f1"])
+                                    ),
+                                }
+                            )
+                        except Exception:
+                            cv_rows.append(
+                                {
+                                    "Model": m_name,
+                                    "CV Accuracy": "N/A",
+                                    "CV Precision": "N/A",
+                                    "CV Recall": "N/A",
+                                    "CV F1-Score": "N/A",
+                                    "CV ROC-AUC": "N/A",
+                                    "_cv_roc_mean": np.nan,
+                                    "_cv_f1_mean": np.nan,
+                                }
+                            )
+
+                        # 2) Fit on full X_train & evaluate once on hold-out X_test
                         X_tr = X_train_scaled if use_scaled else X_train
                         X_te = X_test_scaled if use_scaled else X_test
 
                         m_obj.fit(X_tr, y_train)
                         y_pred = m_obj.predict(X_te)
-
-                        if hasattr(m_obj, "predict_proba"):
-                            y_proba = m_obj.predict_proba(X_te)
-                        else:
-                            y_proba = None
+                        y_proba = (
+                            m_obj.predict_proba(X_te)
+                            if hasattr(m_obj, "predict_proba")
+                            else None
+                        )
 
                         acc = accuracy_score(y_test, y_pred)
                         prec = precision_score(
@@ -706,7 +768,6 @@ with tab2:
                             zero_division=0,
                         )
 
-                        # Generic ROC-AUC Calculation
                         roc_auc = np.nan
                         if y_proba is not None:
                             try:
@@ -725,18 +786,17 @@ with tab2:
                                 roc_auc = np.nan
 
                         cm = confusion_matrix(y_test, y_pred)
-                        row_dict = {
+                        h_row = {
                             "Model": m_name,
-                            "Accuracy": acc,
-                            "Precision": prec,
-                            "Recall": rec,
-                            "F1-Score": f1,
-                            "ROC-AUC": roc_auc,
+                            "Test Accuracy": acc,
+                            "Test Precision": prec,
+                            "Test Recall": rec,
+                            "Test F1-Score": f1,
+                            "Test ROC-AUC": roc_auc,
                         }
-
                         if cm.shape == (2, 2):
                             tn, fp, fn, tp = cm.ravel()
-                            row_dict.update(
+                            h_row.update(
                                 {
                                     "TN": int(tn),
                                     "FP": int(fp),
@@ -744,8 +804,7 @@ with tab2:
                                     "TP": int(tp),
                                 }
                             )
-
-                        results_list.append(row_dict)
+                        holdout_rows.append(h_row)
 
                         st.subheader(f"Model: {m_name}")
                         col_cm, col_roc = st.columns(2)
@@ -764,24 +823,20 @@ with tab2:
                                 fmt = "d"
                                 annot_data = True
                                 cbar_label = "Count"
-                                cmap_name = "coolwarm"
                             elif cm_mode == "Normalized by True Class (%)":
                                 heat_data = cm_row_pct
                                 fmt = ".1f"
                                 annot_data = True
                                 cbar_label = "Row %"
-                                cmap_name = "Reds"
                             elif cm_mode == "Normalized Overall (%)":
                                 heat_data = cm_all_pct
                                 fmt = ".1f"
                                 annot_data = True
                                 cbar_label = "Overall %"
-                                cmap_name = "Reds"
-                            else:  # Counts + Row % (Recall)
+                            else:
                                 heat_data = cm_row_pct
                                 fmt = ""
                                 cbar_label = "Row %"
-                                cmap_name = "Reds"
                                 role_tags = (
                                     np.array([["TN", "FP"], ["FN", "TP"]])
                                     if cm.shape == (2, 2)
@@ -804,7 +859,7 @@ with tab2:
                                 heat_data,
                                 annot=annot_data,
                                 fmt=fmt,
-                                cmap=cmap_name,
+                                cmap="coolwarm",
                                 xticklabels=class_labels,
                                 yticklabels=class_labels,
                                 cbar_kws={"label": cbar_label},
@@ -898,21 +953,74 @@ with tab2:
                         st.markdown("---")
 
                     # ---------------------------------------------------------
-                    # 5. COMPARATIVE PERFORMANCE BAR CHART
+                    # 5. SEPARATE CV & HOLD-OUT TABLES + BAR CHART
                     # ---------------------------------------------------------
+                    df_cv = pd.DataFrame(cv_rows)
+                    df_holdout = pd.DataFrame(holdout_rows)
+
                     st.header(
-                        "📊 Comparative Performance Analysis Across ML Models"
+                        f"📐 Table 1: Stratified {n_splits}-Fold Cross-Validation (Training Set, Mean ± SD)"
+                    )
+                    cv_display_cols = [
+                        "Model",
+                        "CV Accuracy",
+                        "CV Precision",
+                        "CV Recall",
+                        "CV F1-Score",
+                        "CV ROC-AUC",
+                    ]
+                    st.dataframe(
+                        df_cv[cv_display_cols], use_container_width=True
+                    )
+                    st.download_button(
+                        label="⬇️ Download Cross-Validation Table (CSV)",
+                        data=df_cv[cv_display_cols].to_csv(index=False),
+                        file_name="cv_results_mean_std.csv",
+                        mime="text/csv",
                     )
 
-                    df_results = pd.DataFrame(results_list)
+                    st.markdown("---")
+                    st.header(
+                        "🧪 Table 2: Independent Hold-Out Test Set Performance (20% Split)"
+                    )
+                    holdout_metric_cols = [
+                        c
+                        for c in [
+                            "Test Accuracy",
+                            "Test Precision",
+                            "Test Recall",
+                            "Test F1-Score",
+                            "Test ROC-AUC",
+                        ]
+                        if c in df_holdout.columns
+                    ]
+                    st.dataframe(
+                        df_holdout.style.highlight_max(
+                            subset=holdout_metric_cols,
+                            axis=0,
+                            color="lightgreen",
+                        ),
+                        use_container_width=True,
+                    )
+                    st.download_button(
+                        label="⬇️ Download Hold-Out Test Table (CSV)",
+                        data=df_holdout.to_csv(index=False),
+                        file_name="holdout_test_results.csv",
+                        mime="text/csv",
+                    )
+
+                    st.markdown("---")
+                    st.header(
+                        "📊 Comparative Hold-Out Test Performance Across ML Models"
+                    )
                     df_melted = pd.melt(
-                        df_results,
+                        df_holdout,
                         id_vars=["Model"],
                         value_vars=[
-                            "Accuracy",
-                            "Precision",
-                            "Recall",
-                            "F1-Score",
+                            "Test Accuracy",
+                            "Test Precision",
+                            "Test Recall",
+                            "Test F1-Score",
                         ],
                         var_name="Metrics",
                         value_name="Score",
@@ -934,42 +1042,61 @@ with tab2:
                         ax=ax_comp,
                     )
                     ax_comp.set_ylim(0, 1.1)
-                    ax_comp.set_ylabel("Mean Score")
+                    ax_comp.set_ylabel("Hold-Out Score")
                     ax_comp.set_xlabel("Classifier Model")
                     ax_comp.set_title(
-                        "Comparative Performance Analysis Across ML Models",
+                        "Independent Hold-Out Test Performance Across ML Models",
                         fontsize=14,
                         pad=10,
                     )
-
                     st.pyplot(fig_comp)
                     plt.close(fig_comp)
 
                     # ---------------------------------------------------------
-                    # 6. BEST FITTED MODEL SELECTION DISPLAY
+                    # 6. BEST FITTED MODEL SELECTION & SESSION HANDOFF
                     # ---------------------------------------------------------
                     st.markdown("---")
                     st.header("🏆 Best Fitted Model Selection")
 
-                    best_model_row = df_results.sort_values(
-                        by=["ROC-AUC", "F1-Score"], ascending=False
+                    best_cv_row = df_cv.sort_values(
+                        by=["_cv_roc_mean", "_cv_f1_mean"],
+                        ascending=False,
+                        na_position="last",
                     ).iloc[0]
-                    best_model_name = best_model_row["Model"]
+                    best_model_name = best_cv_row["Model"]
+                    best_test_row = df_holdout.loc[
+                        df_holdout["Model"] == best_model_name
+                    ].iloc[0]
+
+                    test_roc_str = (
+                        f"{best_test_row['Test ROC-AUC']:.4f}"
+                        if not np.isnan(best_test_row["Test ROC-AUC"])
+                        else "N/A"
+                    )
                     st.success(
-                        f"**Recommended Best Model for Your Dataset:** `{best_model_name}`\n\n"
-                        f"- **F1-Score:** `{best_model_row['F1-Score']:.4f}`\n"
-                        f"- **Accuracy:** `{best_model_row['Accuracy']:.4f}`\n"
-                        f"- **Precision:** `{best_model_row['Precision']:.4f}`\n"
-                        f"- **Recall:** `{best_model_row['Recall']:.4f}`\n"
-                        f"- **ROC-AUC Score:** `{best_model_row['ROC-AUC'] if not np.isnan(best_model_row['ROC-AUC']) else 'N/A'}`"
+                        f"**Recommended Best Model (Selected via CV):** `{best_model_name}`\n\n"
+                        f"- **CV ROC-AUC (Mean ± SD):** `{best_cv_row['CV ROC-AUC']}` | **CV F1-Score:** `{best_cv_row['CV F1-Score']}`\n"
+                        f"- **Hold-Out Test F1-Score:** `{best_test_row['Test F1-Score']:.4f}`\n"
+                        f"- **Hold-Out Test Accuracy:** `{best_test_row['Test Accuracy']:.4f}`\n"
+                        f"- **Hold-Out Test Precision:** `{best_test_row['Test Precision']:.4f}`\n"
+                        f"- **Hold-Out Test Recall:** `{best_test_row['Test Recall']:.4f}`\n"
+                        f"- **Hold-Out Test ROC-AUC:** `{test_roc_str}`"
                     )
 
-                    st.subheader("Summary Performance Table")
-                    st.dataframe(
-                        df_results.style.highlight_max(
-                            axis=0, color="lightgreen"
-                        )
-                    )
+                    best_fitted_obj = models[best_model_name][0]
+                    best_use_scaled = models[best_model_name][1]
+                    active_scaler = scaler if best_use_scaled else None
+                    feature_cols_saved = list(X_df.columns)
+
+                    st.session_state["active_model"] = best_fitted_obj
+                    st.session_state["active_scaler"] = active_scaler
+                    st.session_state["active_feature_cols"] = feature_cols_saved
+                    st.session_state["active_model_name"] = best_model_name
+
+                    joblib.dump(best_fitted_obj, "breast_cancer_model.pkl")
+                    joblib.dump(active_scaler, "scaler.pkl")
+                    joblib.dump(feature_cols_saved, "feature_columns.pkl")
+                    load_assets.clear()
 
                     # ---------------------------------------------------------
                     # 7. BATCH PREDICTIONS & CSV EXPORT
@@ -977,10 +1104,11 @@ with tab2:
                     st.markdown("---")
                     st.header("📋 Batch Patient Predictions Output")
 
-                    best_fitted_obj = models[best_model_name][0]
-                    use_scaled = models[best_model_name][1]
-                    X_input = scaler.transform(X) if use_scaled else X
-
+                    X_input = (
+                        active_scaler.transform(X)
+                        if active_scaler is not None
+                        else X
+                    )
                     preds = best_fitted_obj.predict(X_input)
                     probs = (
                         best_fitted_obj.predict_proba(X_input)
