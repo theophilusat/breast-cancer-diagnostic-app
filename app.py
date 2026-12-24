@@ -164,7 +164,7 @@ st.markdown(
     """
     <div class="header-banner">
         <div class="header-title">🩺 Breast Cancer Diagnostic Platform</div>
-        <div class="header-subtitle">Machine Learning Predictive Engine & Image Analytics</div>
+        <div class="header-subtitle">Machine Learning Predictive Framework for Breast Cancer Classifications</div>
     </div>
 """,
     unsafe_allow_html=True,
