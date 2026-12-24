@@ -380,13 +380,11 @@ with tab2:
             ]
             columns_lower = [str(c).lower() for c in raw_df.columns]
 
-            # Check how many standard breast cancer feature keywords are present
             keyword_matches = sum(
                 any(kw in col for col in columns_lower)
                 for kw in breast_cancer_keywords
             )
 
-            # Require at least 2 matching breast cancer indicators to pass
             if keyword_matches < 2:
                 st.error(
                     "❌ **Invalid Dataset Error:** This application is strictly restricted to **Breast Cancer datasets only**. "
@@ -405,7 +403,6 @@ with tab2:
             proc_df = raw_df.copy()
             proc_df.columns = proc_df.columns.str.strip()
 
-            # Identify candidate target columns
             potential_targets = [
                 c
                 for c in proc_df.columns
@@ -434,9 +431,8 @@ with tab2:
 
             if st.button("🚀 Run Comprehensive ML Analysis & Visualizations"):
                 with st.spinner(
-                    "Processing dataset, training ML models, and generating diagnostic charts..."
+                    "Processing dataset, training ML models, running 5-fold CV, and generating diagnostic charts..."
                 ):
-                    # Drop irrelevant IDs/Metadata dynamically
                     id_like_cols = [
                         c
                         for c in proc_df.columns
@@ -447,7 +443,6 @@ with tab2:
                         columns=id_like_cols, errors="ignore"
                     )
 
-                    # Encode Target Variable securely
                     y_raw = proc_df[target_col].dropna()
                     proc_df = proc_df.loc[y_raw.index]
 
@@ -463,19 +458,13 @@ with tab2:
                         )
                         st.stop()
 
-                    # Extract Feature Matrix (X) & Encode Categorical Variables
                     X_df = proc_df.drop(columns=[target_col])
-
-                    # Convert all object/string columns into numerical dummies
                     X_df = pd.get_dummies(X_df, drop_first=True, dtype=float)
-
-                    # Impute missing values
                     X_df = X_df.apply(pd.to_numeric, errors="coerce").fillna(
                         X_df.mean()
                     )
                     X_df = X_df.fillna(0)
 
-                    # Unified Numerical DataFrame for Analysis
                     corr_df = X_df.copy()
                     corr_df[target_col] = y
 
@@ -606,8 +595,12 @@ with tab2:
                         plt.close(pair_fig.fig)
 
                     # ---------------------------------------------------------
-                    # 4. TRAIN AND EVALUATE ML MODELS
+                    # 4. TRAIN, EVALUATE & 5-FOLD CV ML MODELS
                     # ---------------------------------------------------------
+                    from sklearn.base import clone
+                    from sklearn.model_selection import StratifiedKFold, cross_validate
+                    from sklearn.pipeline import Pipeline
+
                     X = X_df.values
 
                     try:
@@ -654,6 +647,22 @@ with tab2:
                         ),
                     }
 
+                    is_binary = len(unique_classes) == 2
+                    cv_splitter = StratifiedKFold(
+                        n_splits=5, shuffle=True, random_state=42
+                    )
+                    scoring_metrics = {
+                        "accuracy": "accuracy",
+                        "precision": "precision_weighted",
+                        "recall": "recall_weighted",
+                        "f1": "f1_weighted",
+                        "roc_auc": (
+                            "roc_auc"
+                            if is_binary
+                            else "roc_auc_ovr_weighted"
+                        ),
+                    }
+                    cv_fold_records = []
                     results_list = []
 
                     st.markdown("---")
@@ -706,11 +715,10 @@ with tab2:
                             zero_division=0,
                         )
 
-                        # Generic ROC-AUC Calculation
                         roc_auc = np.nan
                         if y_proba is not None:
                             try:
-                                if len(unique_classes) == 2:
+                                if is_binary:
                                     roc_auc = roc_auc_score(
                                         y_test, y_proba[:, 1]
                                     )
@@ -724,6 +732,75 @@ with tab2:
                             except Exception:
                                 roc_auc = np.nan
 
+                        # 5-fold Stratified Cross-Validation
+                        estimator_cv = (
+                            Pipeline(
+                                [
+                                    ("scaler", StandardScaler()),
+                                    ("clf", clone(m_obj)),
+                                ]
+                            )
+                            if use_scaled
+                            else clone(m_obj)
+                        )
+                        try:
+                            cv_scores = cross_validate(
+                                estimator_cv,
+                                X,
+                                y,
+                                cv=cv_splitter,
+                                scoring=scoring_metrics,
+                                n_jobs=-1,
+                                error_score=np.nan,
+                            )
+                        except Exception:
+                            cv_scores = cross_validate(
+                                estimator_cv,
+                                X,
+                                y,
+                                cv=cv_splitter,
+                                scoring={
+                                    k: v
+                                    for k, v in scoring_metrics.items()
+                                    if k != "roc_auc"
+                                },
+                                n_jobs=-1,
+                                error_score=np.nan,
+                            )
+
+                        cv_summary = {}
+                        for metric in [
+                            "accuracy",
+                            "precision",
+                            "recall",
+                            "f1",
+                            "roc_auc",
+                        ]:
+                            vals = cv_scores.get(
+                                f"test_{metric}", np.array([np.nan])
+                            )
+                            mean_val = float(np.nanmean(vals))
+                            std_val = (
+                                float(np.nanstd(vals, ddof=1))
+                                if np.sum(~np.isnan(vals)) > 1
+                                else np.nan
+                            )
+                            cv_summary[metric] = (mean_val, std_val)
+
+                            for fold_idx, score in enumerate(vals, start=1):
+                                cv_fold_records.append(
+                                    {
+                                        "Model": m_name,
+                                        "Fold": f"Fold {fold_idx}",
+                                        "Metric": metric.upper(),
+                                        "Score": (
+                                            float(score)
+                                            if pd.notna(score)
+                                            else np.nan
+                                        ),
+                                    }
+                                )
+
                         cm = confusion_matrix(y_test, y_pred)
                         row_dict = {
                             "Model": m_name,
@@ -732,6 +809,16 @@ with tab2:
                             "Recall": rec,
                             "F1-Score": f1,
                             "ROC-AUC": roc_auc,
+                            "CV Acc Mean": cv_summary["accuracy"][0],
+                            "CV Acc SD": cv_summary["accuracy"][1],
+                            "CV F1 Mean": cv_summary["f1"][0],
+                            "CV F1 SD": cv_summary["f1"][1],
+                            "CV ROC-AUC Mean": cv_summary["roc_auc"][0],
+                            "CV ROC-AUC SD": cv_summary["roc_auc"][1],
+                            "CV 5-Fold Summary": (
+                                f"Acc {cv_summary['accuracy'][0]:.3f}±{cv_summary['accuracy'][1]:.3f} | "
+                                f"F1 {cv_summary['f1'][0]:.3f}±{cv_summary['f1'][1]:.3f}"
+                            ),
                         }
 
                         if cm.shape == (2, 2):
@@ -777,7 +864,7 @@ with tab2:
                                 annot_data = True
                                 cbar_label = "Overall %"
                                 cmap_name = "Reds"
-                            else:  # Counts + Row % (Recall)
+                            else:
                                 heat_data = cm_row_pct
                                 fmt = ""
                                 cbar_label = "Row %"
@@ -854,7 +941,7 @@ with tab2:
 
                         with col_roc:
                             fig_roc, ax_roc = plt.subplots(figsize=(5.5, 4))
-                            if len(unique_classes) == 2 and y_proba is not None:
+                            if is_binary and y_proba is not None:
                                 fpr, tpr, _ = roc_curve(
                                     y_test, y_proba[:, 1]
                                 )
@@ -913,6 +1000,8 @@ with tab2:
                             "Precision",
                             "Recall",
                             "F1-Score",
+                            "CV Acc Mean",
+                            "CV F1 Mean",
                         ],
                         var_name="Metrics",
                         value_name="Score",
@@ -924,12 +1013,6 @@ with tab2:
                         x="Model",
                         y="Score",
                         hue="Metrics",
-                        palette=[
-                            "#4c72b0",
-                            "#dd8452",
-                            "#55a868",
-                            "#c44e52",
-                        ],
                         edgecolor="black",
                         ax=ax_comp,
                     )
@@ -937,11 +1020,10 @@ with tab2:
                     ax_comp.set_ylabel("Mean Score")
                     ax_comp.set_xlabel("Classifier Model")
                     ax_comp.set_title(
-                        "Comparative Performance Analysis Across ML Models",
+                        "Holdout & 5-Fold CV Performance Across ML Models",
                         fontsize=14,
                         pad=10,
                     )
-
                     st.pyplot(fig_comp)
                     plt.close(fig_comp)
 
@@ -952,24 +1034,54 @@ with tab2:
                     st.header("🏆 Best Fitted Model Selection")
 
                     best_model_row = df_results.sort_values(
-                        by=["ROC-AUC", "F1-Score"], ascending=False
+                        by=["CV ROC-AUC Mean", "CV F1 Mean", "ROC-AUC"],
+                        ascending=False,
+                        na_position="last",
                     ).iloc[0]
                     best_model_name = best_model_row["Model"]
                     st.success(
                         f"**Recommended Best Model for Your Dataset:** `{best_model_name}`\n\n"
-                        f"- **F1-Score:** `{best_model_row['F1-Score']:.4f}`\n"
-                        f"- **Accuracy:** `{best_model_row['Accuracy']:.4f}`\n"
-                        f"- **Precision:** `{best_model_row['Precision']:.4f}`\n"
-                        f"- **Recall:** `{best_model_row['Recall']:.4f}`\n"
-                        f"- **ROC-AUC Score:** `{best_model_row['ROC-AUC'] if not np.isnan(best_model_row['ROC-AUC']) else 'N/A'}`"
+                        f"- **5-Fold CV F1-Score:** `{best_model_row['CV F1 Mean']:.4f} ± {best_model_row['CV F1 SD']:.4f}`\n"
+                        f"- **5-Fold CV Accuracy:** `{best_model_row['CV Acc Mean']:.4f} ± {best_model_row['CV Acc SD']:.4f}`\n"
+                        f"- **5-Fold CV ROC-AUC:** `{best_model_row['CV ROC-AUC Mean']:.4f} ± {best_model_row['CV ROC-AUC SD']:.4f}`\n"
+                        f"- **Holdout F1-Score:** `{best_model_row['F1-Score']:.4f}`"
                     )
 
-                    st.subheader("Summary Performance Table")
+                    st.subheader("Summary Performance Table (Holdout & 5-Fold CV)")
                     st.dataframe(
                         df_results.style.highlight_max(
-                            axis=0, color="lightgreen"
+                            subset=[
+                                "Accuracy",
+                                "Precision",
+                                "Recall",
+                                "F1-Score",
+                                "ROC-AUC",
+                                "CV Acc Mean",
+                                "CV F1 Mean",
+                                "CV ROC-AUC Mean",
+                            ],
+                            axis=0,
+                            color="lightgreen",
                         )
                     )
+
+                    if cv_fold_records:
+                        folds_df = pd.DataFrame(cv_fold_records)
+                        fold_pivot = folds_df.pivot(
+                            index=["Model", "Metric"],
+                            columns="Fold",
+                            values="Score",
+                        ).reset_index()
+                        st.subheader("Per-Fold 5-Fold Cross-Validation Scores")
+                        st.dataframe(fold_pivot, use_container_width=True)
+                        st.download_button(
+                            label="⬇️ Download 5-Fold CV Scores (CSV)",
+                            data=fold_pivot.to_csv(index=False).encode(
+                                "utf-8"
+                            ),
+                            file_name="five_fold_cv_results.csv",
+                            mime="text/csv",
+                        )
 
                     # ---------------------------------------------------------
                     # 7. BATCH PREDICTIONS & CSV EXPORT
@@ -993,7 +1105,7 @@ with tab2:
                         preds
                     )
 
-                    if probs is not None and len(unique_classes) == 2:
+                    if probs is not None and is_binary:
                         results_df["Positive Class Probability (%)"] = (
                             np.round(probs[:, 1] * 100, 2)
                         )
