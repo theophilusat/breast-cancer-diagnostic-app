@@ -732,7 +732,6 @@ with tab2:
                             except Exception:
                                 roc_auc = np.nan
 
-                        # 5-fold Stratified Cross-Validation
                         estimator_cv = (
                             Pipeline(
                                 [
@@ -1089,9 +1088,10 @@ with tab2:
                     st.markdown("---")
                     st.header("📋 Batch Patient Predictions Output")
 
-                    best_fitted_obj = models[best_model_name][0]
-                    use_scaled = models[best_model_name][1]
-                    X_input = scaler.transform(X) if use_scaled else X
+                    best_fitted_obj, best_use_scaled = models[best_model_name]
+                    X_input = (
+                        scaler.transform(X) if best_use_scaled else X
+                    )
 
                     preds = best_fitted_obj.predict(X_input)
                     probs = (
@@ -1121,5 +1121,134 @@ with tab2:
                         mime="text/csv",
                     )
 
-        except Exception as e:
-            st.error(f"Error processing the file: {e}")
+                    # Save trained artifacts for the persistent test bench below
+                    st.session_state["trained_best_model"] = best_fitted_obj
+                    st.session_state["trained_best_name"] = best_model_name
+                    st.session_state["trained_use_scaled"] = best_use_scaled
+                    st.session_state["trained_scaler"] = scaler
+                    st.session_state["trained_feature_names"] = list(
+                        X_df.columns
+                    )
+                    st.session_state["trained_feature_means"] = (
+                        X_df.mean().to_dict()
+                    )
+                    st.session_state["trained_le"] = le
+
+            # ---------------------------------------------------------
+            # 8. DEDICATED DIV: TEST MODEL (MALIGNANT / BENIGN)
+            # ---------------------------------------------------------
+            if "trained_best_model" in st.session_state:
+                feat_names = st.session_state["trained_feature_names"]
+                feat_means = st.session_state["trained_feature_means"]
+                model_name = st.session_state["trained_best_name"]
+
+                st.markdown("---")
+                st.markdown(
+                    f"""
+                    <div class="model-test-div">
+                        <div class="model-test-title">🧪 Dedicated Model Test Bench</div>
+                        <div class="model-test-subtitle">
+                            Test <strong>{model_name}</strong> on a single patient record and classify as <strong>BENIGN</strong> or <strong>MALIGNANT</strong>.
+                        </div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
+                with st.form("dedicated_model_test_form"):
+                    cols = st.columns(3)
+                    user_inputs = {}
+                    for idx, col_name in enumerate(feat_names):
+                        with cols[idx % 3]:
+                            default_val = float(
+                                feat_means.get(col_name, 0.0)
+                            )
+                            user_inputs[col_name] = st.number_input(
+                                label=col_name,
+                                value=round(default_val, 3),
+                                format="%.3f",
+                                key=f"test_input_{col_name}",
+                            )
+                    run_single_test = st.form_submit_button(
+                        "⚡ Predict Malignant / Benign"
+                    )
+
+                if run_single_test:
+                    test_df = pd.DataFrame([user_inputs])[feat_names]
+                    X_single = test_df.values
+                    if st.session_state["trained_use_scaled"]:
+                        X_single = st.session_state[
+                            "trained_scaler"
+                        ].transform(X_single)
+
+                    model_to_test = st.session_state["trained_best_model"]
+                    le_local = st.session_state["trained_le"]
+
+                    pred_idx = int(model_to_test.predict(X_single)[0])
+                    raw_label = str(
+                        le_local.inverse_transform([pred_idx])[0]
+                    ).strip()
+                    norm_raw = raw_label.lower()
+
+                    if norm_raw in {
+                        "1",
+                        "m",
+                        "malignant",
+                        "positive",
+                        "yes",
+                        "cancer",
+                    }:
+                        diagnosis_label, is_malignant = "MALIGNANT", True
+                    elif norm_raw in {
+                        "0",
+                        "b",
+                        "benign",
+                        "negative",
+                        "no",
+                        "normal",
+                    }:
+                        diagnosis_label, is_malignant = "BENIGN", False
+                    else:
+                        diagnosis_label = (
+                            "MALIGNANT" if pred_idx == 1 else "BENIGN"
+                        )
+                        is_malignant = pred_idx == 1
+
+                    proba = (
+                        model_to_test.predict_proba(X_single)[0]
+                        if hasattr(model_to_test, "predict_proba")
+                        else None
+                    )
+
+                    card_cls = (
+                        "diagnostic-card-malignant"
+                        if is_malignant
+                        else "diagnostic-card-benign"
+                    )
+                    val_cls = (
+                        "metric-value-malignant"
+                        if is_malignant
+                        else "metric-value-benign"
+                    )
+
+                    r1, r2 = st.columns(2)
+                    with r1:
+                        st.markdown(
+                            f"""
+                            <div class="{card_cls}">
+                                <div class="metric-title">Diagnosis Result ({model_name})</div>
+                                <div class="{val_cls}">{diagnosis_label}</div>
+                            </div>
+                            """,
+                            unsafe_allow_html=True,
+                        )
+                    with r2:
+                        conf_text = (
+                            f"{max(proba) * 100:.1f}%"
+                            if proba is not None
+                            else "N/A"
+                        )
+                        st.markdown(
+                            f"""
+                            <div class="{card_cls}">
+                                <div class="metric-title">Confidence Score</div>
