@@ -170,19 +170,25 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent
+
 
 @st.cache_resource
 def load_assets():
-    model = joblib.load("breast_cancer_model.pkl")
-    scaler = joblib.load("scaler.pkl")
-    feature_cols = joblib.load("feature_columns.pkl")
+    model = joblib.load(BASE_DIR / "breast_cancer_model.pkl")
+    scaler = joblib.load(BASE_DIR / "scaler.pkl")
+    feature_cols = list(joblib.load(BASE_DIR / "feature_columns.pkl"))
     return model, scaler, feature_cols
 
 
 try:
     default_model, default_scaler, feature_cols = load_assets()
-except Exception:
+    artifact_load_error = None
+except Exception as exc:
     default_model, default_scaler, feature_cols = None, None, []
+    artifact_load_error = exc
 
 # Application Navigation Tabs
 tab1, tab2, = st.tabs(
@@ -277,15 +283,14 @@ with tab1:
             else st.session_state.get("feature_cols", [])
         )
 
+        load_err = globals().get("artifact_load_error")
         if active_model is None or not active_cols:
-            if artifact_load_error is not None:
-                st.error(
-                    "Could not unpickle the saved model artifacts (most likely a scikit-learn/Python version mismatch between Colab and Streamlit Cloud)."
-                )
-                st.exception(artifact_load_error)
+            if load_err is not None:
+                st.error("Failed to load model artifacts:")
+                st.exception(load_err)
             else:
                 st.error(
-                    "Pre-trained model artifacts not found. Ensure breast_cancer_model.pkl, scaler.pkl, and feature_columns.pkl are beside app.py, or train in Tab 2."
+                    "Pre-trained model artifacts not found. Add breast_cancer_model.pkl, scaler.pkl, and feature_columns.pkl to the app directory, or train/save a model in Tab 2."
                 )
             st.stop()
 
