@@ -266,9 +266,13 @@ with tab1:
         )
 
     if submit_button:
-        if default_model is None or not feature_cols:
+        active_model = default_model if default_model is not None else st.session_state.get("trained_model")
+        active_scaler = default_scaler if default_scaler is not None else st.session_state.get("trained_scaler")
+        active_cols = feature_cols if feature_cols else st.session_state.get("feature_cols", [])
+
+        if active_model is None or not active_cols:
             st.error(
-                "Pre-trained model artifacts not found. Please upload a dataset in Tab 2 to run evaluations."
+                "Pre-trained model artifacts not found. Add breast_cancer_model.pkl, scaler.pkl, and feature_columns.pkl to the app directory, or train/save a model in Tab 2."
             )
         else:
             input_dict = {
@@ -281,26 +285,48 @@ with tab1:
             }
             df_input = pd.DataFrame(input_dict)
 
-            for col in feature_cols:
-                if "Breast_" in col:
-                    side = col.replace("Breast_", "").strip()
-                    df_input[col] = 1 if breast_side == side else 0
-                elif "Breast Quadrant_" in col:
-                    quad = col.replace("Breast Quadrant_", "").strip()
-                    df_input[col] = 1 if quadrant == quad else 0
+            for col in active_cols:
+                if col.startswith("Breast_"):
+                    side = col.replace("Breast_", "", 1).strip()
+                    df_input[col] = 1.0 if breast_side == side else 0.0
+                elif col.startswith("Breast Quadrant_"):
+                    quad = col.replace("Breast Quadrant_", "", 1).strip()
+                    df_input[col] = 1.0 if quadrant == quad else 0.0
+                elif col not in df_input.columns:
+                    df_input[col] = 0.0
 
-            for col in feature_cols:
-                if col not in df_input.columns:
-                    df_input[col] = 0
+            df_input = (
+                df_input[active_cols]
+                .apply(pd.to_numeric, errors="coerce")
+                .fillna(0.0)
+            )
 
-            df_input = df_input[feature_cols]
-            prediction = default_model.predict(df_input)[0]
-            probabilities = default_model.predict_proba(df_input)[0]
+            X_infer = (
+                active_scaler.transform(df_input)
+                if active_scaler is not None
+                else df_input.values
+            )
 
-            st.markdown("---")
-            st.markdown("### 📊 Diagnostic Output")
+            raw_pred = active_model.predict(X_infer)[0]
+            prediction = int(raw_pred) if np.ndim(raw_pred) == 0 else int(raw_pred[0])
 
-            m_col1, m_col2 = st.columns(2)
+            if hasattr(active_model, "predict_proba"):
+                proba_arr = np.asarray(active_model.predict_proba(X_infer)[0], dtype=float)
+                classes = getattr(active_model, "classes_", None)
+                if classes is not None and len(classes) == len(proba_arr):
+                    prob_map = {int(c): float(p) for c, p in zip(classes, proba_arr)}
+                    benign_prob = prob_map.get(0, 0.0)
+                    malignant_prob = prob_map.get(1, 0.0)
+                else:
+                    benign_prob = float(proba_arr[0]) if len(proba_arr) > 0 else 0.0
+                    malignant_prob = float(proba_arr[1]) if len(proba_arr) > 1 else 0.0
+                confidence = max(benign_prob, malignant_prob)
+            else:
+                malignant_prob = 1.0 if prediction == 1 else 0.0
+                benign_prob = 1.0 - malignant_prob
+                confidence = 1.0
+
+            result_text = "MALIGNANT" if prediction == 1 else "BENIGN"
             card_class = (
                 "diagnostic-card-malignant"
                 if prediction == 1
@@ -311,8 +337,11 @@ with tab1:
                 if prediction == 1
                 else "metric-value-benign"
             )
-            result_text = "MALIGNANT" if prediction == 1 else "BENIGN"
 
+            st.markdown("---")
+            st.markdown("### 📊 Diagnostic Output")
+
+            m_col1, m_col2 = st.columns(2)
             with m_col1:
                 st.markdown(
                     f"""
@@ -320,7 +349,7 @@ with tab1:
                         <div class="metric-title">Predicted Diagnosis</div>
                         <div class="{val_class}">{result_text}</div>
                     </div>
-                """,
+                    """,
                     unsafe_allow_html=True,
                 )
 
@@ -329,19 +358,16 @@ with tab1:
                     f"""
                     <div class="{card_class}">
                         <div class="metric-title">Confidence Score</div>
-                        <div class="{val_class}">{max(probabilities)*100:.1f}%</div>
+                        <div class="{val_class}">{confidence * 100:.1f}%</div>
                     </div>
-                """,
+                    """,
                     unsafe_allow_html=True,
                 )
 
             st.write("")
             res_col1, res_col2 = st.columns(2)
-            res_col1.metric("Benign Probability", f"{probabilities[0]*100:.1f}%")
-            res_col2.metric(
-                "Malignant Probability", f"{probabilities[1]*100:.1f}%"
-            )
-
+            res_col1.metric("Benign Probability", f"{benign_prob * 100:.1f}%")
+            res_col2.metric("Malignant Probability", f"{malignant_prob * 100:.1f}%")
 # =========================================================
 # TAB 2: BATCH DATASET PREDICTION & MODEL COMPARISON
 # =========================================================
