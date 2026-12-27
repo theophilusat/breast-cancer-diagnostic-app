@@ -35,7 +35,6 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
-
 st.markdown(
     """
     <style>
@@ -88,7 +87,7 @@ st.markdown(
     }
     div[data-testid="stForm"] {
         background-color: #ffffff;
-        color: #1e293b
+        color: #1e293b;
         border: 1px solid #e2e8f0;
         border-radius: 16px;
         padding: 2rem;
@@ -138,7 +137,7 @@ st.markdown(
     }
     .stButton>button {
         background: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%);
-        color: #green;
+        color: #ffffff;
         font-weight: 600;
         font-size: 1rem;
         border-radius: 10px;
@@ -165,7 +164,7 @@ st.markdown(
     """
     <div class="header-banner">
         <div class="header-title">🩺 Breast Cancer Diagnostic Platform</div>
-        <div class="header-subtitle">Machine Learning Predictive Engine & Image Analytics</div>
+        <div class="header-subtitle">Machine Learning Predictive Framework for Breast Cancer Classifications</div>
     </div>
 """,
     unsafe_allow_html=True,
@@ -267,9 +266,13 @@ with tab1:
         )
 
     if submit_button:
-        if default_model is None or not feature_cols:
+        active_model = default_model if default_model is not None else st.session_state.get("trained_model")
+        active_scaler = default_scaler if default_scaler is not None else st.session_state.get("trained_scaler")
+        active_cols = feature_cols if feature_cols else st.session_state.get("feature_cols", [])
+
+        if active_model is None or not active_cols:
             st.error(
-                "Pre-trained model artifacts not found. Please upload a dataset in Tab 2 to run evaluations."
+                "Pre-trained model artifacts not found. Add breast_cancer_model.pkl, scaler.pkl, and feature_columns.pkl to the app directory, or train/save a model in Tab 2."
             )
         else:
             input_dict = {
@@ -282,26 +285,48 @@ with tab1:
             }
             df_input = pd.DataFrame(input_dict)
 
-            for col in feature_cols:
-                if "Breast_" in col:
-                    side = col.replace("Breast_", "").strip()
-                    df_input[col] = 1 if breast_side == side else 0
-                elif "Breast Quadrant_" in col:
-                    quad = col.replace("Breast Quadrant_", "").strip()
-                    df_input[col] = 1 if quadrant == quad else 0
+            for col in active_cols:
+                if col.startswith("Breast_"):
+                    side = col.replace("Breast_", "", 1).strip()
+                    df_input[col] = 1.0 if breast_side == side else 0.0
+                elif col.startswith("Breast Quadrant_"):
+                    quad = col.replace("Breast Quadrant_", "", 1).strip()
+                    df_input[col] = 1.0 if quadrant == quad else 0.0
+                elif col not in df_input.columns:
+                    df_input[col] = 0.0
 
-            for col in feature_cols:
-                if col not in df_input.columns:
-                    df_input[col] = 0
+            df_input = (
+                df_input[active_cols]
+                .apply(pd.to_numeric, errors="coerce")
+                .fillna(0.0)
+            )
 
-            df_input = df_input[feature_cols]
-            prediction = default_model.predict(df_input)[0]
-            probabilities = default_model.predict_proba(df_input)[0]
+            X_infer = (
+                active_scaler.transform(df_input)
+                if active_scaler is not None
+                else df_input.values
+            )
 
-            st.markdown("---")
-            st.markdown("### 📊 Diagnostic Output")
+            raw_pred = active_model.predict(X_infer)[0]
+            prediction = int(raw_pred) if np.ndim(raw_pred) == 0 else int(raw_pred[0])
 
-            m_col1, m_col2 = st.columns(2)
+            if hasattr(active_model, "predict_proba"):
+                proba_arr = np.asarray(active_model.predict_proba(X_infer)[0], dtype=float)
+                classes = getattr(active_model, "classes_", None)
+                if classes is not None and len(classes) == len(proba_arr):
+                    prob_map = {int(c): float(p) for c, p in zip(classes, proba_arr)}
+                    benign_prob = prob_map.get(0, 0.0)
+                    malignant_prob = prob_map.get(1, 0.0)
+                else:
+                    benign_prob = float(proba_arr[0]) if len(proba_arr) > 0 else 0.0
+                    malignant_prob = float(proba_arr[1]) if len(proba_arr) > 1 else 0.0
+                confidence = max(benign_prob, malignant_prob)
+            else:
+                malignant_prob = 1.0 if prediction == 1 else 0.0
+                benign_prob = 1.0 - malignant_prob
+                confidence = 1.0
+
+            result_text = "MALIGNANT" if prediction == 1 else "BENIGN"
             card_class = (
                 "diagnostic-card-malignant"
                 if prediction == 1
@@ -312,8 +337,11 @@ with tab1:
                 if prediction == 1
                 else "metric-value-benign"
             )
-            result_text = "MALIGNANT" if prediction == 1 else "BENIGN"
 
+            st.markdown("---")
+            st.markdown("### 📊 Diagnostic Output")
+
+            m_col1, m_col2 = st.columns(2)
             with m_col1:
                 st.markdown(
                     f"""
@@ -321,7 +349,7 @@ with tab1:
                         <div class="metric-title">Predicted Diagnosis</div>
                         <div class="{val_class}">{result_text}</div>
                     </div>
-                """,
+                    """,
                     unsafe_allow_html=True,
                 )
 
@@ -330,19 +358,16 @@ with tab1:
                     f"""
                     <div class="{card_class}">
                         <div class="metric-title">Confidence Score</div>
-                        <div class="{val_class}">{max(probabilities)*100:.1f}%</div>
+                        <div class="{val_class}">{confidence * 100:.1f}%</div>
                     </div>
-                """,
+                    """,
                     unsafe_allow_html=True,
                 )
 
             st.write("")
             res_col1, res_col2 = st.columns(2)
-            res_col1.metric("Benign Probability", f"{probabilities[0]*100:.1f}%")
-            res_col2.metric(
-                "Malignant Probability", f"{probabilities[1]*100:.1f}%"
-            )
-
+            res_col1.metric("Benign Probability", f"{benign_prob * 100:.1f}%")
+            res_col2.metric("Malignant Probability", f"{malignant_prob * 100:.1f}%")
 # =========================================================
 # TAB 2: BATCH DATASET PREDICTION & MODEL COMPARISON
 # =========================================================
@@ -380,14 +405,12 @@ with tab2:
                 "symmetry",
             ]
             columns_lower = [str(c).lower() for c in raw_df.columns]
-            
-            # Check how many standard breast cancer feature keywords are present
+
             keyword_matches = sum(
                 any(kw in col for col in columns_lower)
                 for kw in breast_cancer_keywords
             )
 
-            # Require at least 2 matching breast cancer indicators to pass
             if keyword_matches < 2:
                 st.error(
                     "❌ **Invalid Dataset Error:** This application is strictly restricted to **Breast Cancer datasets only**. "
@@ -399,13 +422,13 @@ with tab2:
             st.success("✅ Valid Breast Cancer Dataset Verified Successfully!")
             st.write("### Dataset Preview:")
             st.dataframe(raw_df.head())
+
             # ---------------------------------------------------------
             # GENERALIZED PREPROCESSING & TARGET SELECTION
             # ---------------------------------------------------------
             proc_df = raw_df.copy()
             proc_df.columns = proc_df.columns.str.strip()
 
-            # Identify candidate target columns
             potential_targets = [
                 c
                 for c in proc_df.columns
@@ -434,10 +457,8 @@ with tab2:
 
             if st.button("🚀 Run Comprehensive ML Analysis & Visualizations"):
                 with st.spinner(
-                    "Processing dataset, training ML models, and generating diagnostic charts..."
+                    "Processing dataset, training ML models, running 5-fold CV, and generating diagnostic charts..."
                 ):
-
-                    # Drop irrelevant IDs/Metadata dynamically
                     id_like_cols = [
                         c
                         for c in proc_df.columns
@@ -448,12 +469,13 @@ with tab2:
                         columns=id_like_cols, errors="ignore"
                     )
 
-                    # Encode Target Variable securely
                     y_raw = proc_df[target_col].dropna()
                     proc_df = proc_df.loc[y_raw.index]
 
                     le = LabelEncoder()
-                    y = le.fit_transform(proc_df[target_col].astype(str).str.strip())
+                    y = le.fit_transform(
+                        proc_df[target_col].astype(str).str.strip()
+                    )
                     unique_classes = np.unique(y)
 
                     if len(unique_classes) < 2:
@@ -462,19 +484,13 @@ with tab2:
                         )
                         st.stop()
 
-                    # Extract Feature Matrix (X) & Encode Categorical Variables
                     X_df = proc_df.drop(columns=[target_col])
-
-                    # Convert all object/string columns into numerical dummies
                     X_df = pd.get_dummies(X_df, drop_first=True, dtype=float)
-
-                    # Impute missing values
                     X_df = X_df.apply(pd.to_numeric, errors="coerce").fillna(
                         X_df.mean()
                     )
                     X_df = X_df.fillna(0)
 
-                    # Unified Numerical DataFrame for Analysis
                     corr_df = X_df.copy()
                     corr_df[target_col] = y
 
@@ -482,9 +498,10 @@ with tab2:
                     # 1. FEATURE CORRELATION MATRIX (Top Correlated Features)
                     # ---------------------------------------------------------
                     st.markdown("---")
-                    st.header("📊 Feature Correlation Matrix (Top Correlated Features)")
+                    st.header(
+                        "📊 Feature Correlation Matrix (Top Correlated Features)"
+                    )
 
-                    # Automatically select up to 12 features most strongly correlated with the target
                     n_features_to_show = min(12, len(corr_df.columns))
                     top_corr_features = (
                         corr_df.corr()[target_col]
@@ -513,6 +530,7 @@ with tab2:
                     plt.yticks(rotation=0)
                     st.pyplot(fig_corr)
                     plt.close(fig_corr)
+
                     # ---------------------------------------------------------
                     # 2. FEATURE DISTRIBUTIONS BY DIAGNOSIS (BOX PLOTS)
                     # ---------------------------------------------------------
@@ -542,12 +560,20 @@ with tab2:
                             box_df[target_col]
                         )
 
+                        box_palette = (
+                            ["#3e647d", "#41ab79"]
+                            if len(le.classes_) == 2
+                            else sns.color_palette(
+                                "Set2", len(le.classes_)
+                            )
+                        )
+
                         for idx, feat in enumerate(plot_features):
                             sns.boxplot(
                                 data=box_df,
                                 x="Diagnosis_Label",
                                 y=feat,
-                                palette=["#3e647d", "#41ab79"],
+                                palette=box_palette,
                                 ax=axes_box[idx],
                             )
                             axes_box[idx].set_title(
@@ -575,7 +601,9 @@ with tab2:
                         .abs()
                         .sort_values(ascending=False)
                     )
-                    top_features = corrs.index[1 : min(6, len(corrs))].tolist()
+                    top_features = corrs.index[
+                        1 : min(6, len(corrs))
+                    ].tolist()
 
                     if len(top_features) >= 2:
                         pair_df = corr_df[top_features + [target_col]].copy()
@@ -590,10 +618,15 @@ with tab2:
                             y=1.02,
                         )
                         st.pyplot(pair_fig)
+                        plt.close(pair_fig.fig)
 
                     # ---------------------------------------------------------
-                    # 4. TRAIN AND EVALUATE ML MODELS
+                    # 4. TRAIN, EVALUATE & 5-FOLD CV ML MODELS
                     # ---------------------------------------------------------
+                    from sklearn.base import clone
+                    from sklearn.model_selection import StratifiedKFold, cross_validate
+                    from sklearn.pipeline import Pipeline
+
                     X = X_df.values
 
                     try:
@@ -640,12 +673,41 @@ with tab2:
                         ),
                     }
 
+                    is_binary = len(unique_classes) == 2
+                    cv_splitter = StratifiedKFold(
+                        n_splits=5, shuffle=True, random_state=42
+                    )
+                    scoring_metrics = {
+                        "accuracy": "accuracy",
+                        "precision": "precision_weighted",
+                        "recall": "recall_weighted",
+                        "f1": "f1_weighted",
+                        "roc_auc": (
+                            "roc_auc"
+                            if is_binary
+                            else "roc_auc_ovr_weighted"
+                        ),
+                    }
+                    cv_fold_records = []
                     results_list = []
 
                     st.markdown("---")
                     st.header(
                         "🔍 Individual Model Performance Diagnostics (Confusion Matrices & ROC Curves)"
                     )
+
+                    cm_mode = st.radio(
+                        "Confusion Matrix Display Mode",
+                        options=[
+                            "Counts + Row % (Recall)",
+                            "Raw Counts Only",
+                            "Normalized by True Class (%)",
+                            "Normalized Overall (%)",
+                        ],
+                        horizontal=True,
+                    )
+
+                    class_labels = [str(c) for c in le.classes_]
 
                     for m_name, (m_obj, use_scaled) in models.items():
                         X_tr = X_train_scaled if use_scaled else X_train
@@ -679,11 +741,10 @@ with tab2:
                             zero_division=0,
                         )
 
-                        # Generic ROC-AUC Calculation
                         roc_auc = np.nan
                         if y_proba is not None:
                             try:
-                                if len(unique_classes) == 2:
+                                if is_binary:
                                     roc_auc = roc_auc_score(
                                         y_test, y_proba[:, 1]
                                     )
@@ -697,40 +758,216 @@ with tab2:
                             except Exception:
                                 roc_auc = np.nan
 
-                        results_list.append(
-                            {
-                                "Model": m_name,
-                                "Accuracy": acc,
-                                "Precision": prec,
-                                "Recall": rec,
-                                "F1-Score": f1,
-                                "ROC-AUC": roc_auc,
-                            }
+                        # 5-fold Stratified Cross-Validation
+                        estimator_cv = (
+                            Pipeline(
+                                [
+                                    ("scaler", StandardScaler()),
+                                    ("clf", clone(m_obj)),
+                                ]
+                            )
+                            if use_scaled
+                            else clone(m_obj)
                         )
+                        try:
+                            cv_scores = cross_validate(
+                                estimator_cv,
+                                X,
+                                y,
+                                cv=cv_splitter,
+                                scoring=scoring_metrics,
+                                n_jobs=-1,
+                                error_score=np.nan,
+                            )
+                        except Exception:
+                            cv_scores = cross_validate(
+                                estimator_cv,
+                                X,
+                                y,
+                                cv=cv_splitter,
+                                scoring={
+                                    k: v
+                                    for k, v in scoring_metrics.items()
+                                    if k != "roc_auc"
+                                },
+                                n_jobs=-1,
+                                error_score=np.nan,
+                            )
+
+                        cv_summary = {}
+                        for metric in [
+                            "accuracy",
+                            "precision",
+                            "recall",
+                            "f1",
+                            "roc_auc",
+                        ]:
+                            vals = cv_scores.get(
+                                f"test_{metric}", np.array([np.nan])
+                            )
+                            mean_val = float(np.nanmean(vals))
+                            std_val = (
+                                float(np.nanstd(vals, ddof=1))
+                                if np.sum(~np.isnan(vals)) > 1
+                                else np.nan
+                            )
+                            cv_summary[metric] = (mean_val, std_val)
+
+                            for fold_idx, score in enumerate(vals, start=1):
+                                cv_fold_records.append(
+                                    {
+                                        "Model": m_name,
+                                        "Fold": f"Fold {fold_idx}",
+                                        "Metric": metric.upper(),
+                                        "Score": (
+                                            float(score)
+                                            if pd.notna(score)
+                                            else np.nan
+                                        ),
+                                    }
+                                )
+
+                        cm = confusion_matrix(y_test, y_pred)
+                        row_dict = {
+                            "Model": m_name,
+                            "Accuracy": acc,
+                            "Precision": prec,
+                            "Recall": rec,
+                            "F1-Score": f1,
+                            "ROC-AUC": roc_auc,
+                            "CV Acc Mean": cv_summary["accuracy"][0],
+                            "CV Acc SD": cv_summary["accuracy"][1],
+                            "CV F1 Mean": cv_summary["f1"][0],
+                            "CV F1 SD": cv_summary["f1"][1],
+                            "CV ROC-AUC Mean": cv_summary["roc_auc"][0],
+                            "CV ROC-AUC SD": cv_summary["roc_auc"][1],
+                            "CV 5-Fold Summary": (
+                                f"Acc {cv_summary['accuracy'][0]:.3f}±{cv_summary['accuracy'][1]:.3f} | "
+                                f"F1 {cv_summary['f1'][0]:.3f}±{cv_summary['f1'][1]:.3f}"
+                            ),
+                        }
+
+                        if cm.shape == (2, 2):
+                            tn, fp, fn, tp = cm.ravel()
+                            row_dict.update(
+                                {
+                                    "TN": int(tn),
+                                    "FP": int(fp),
+                                    "FN": int(fn),
+                                    "TP": int(tp),
+                                }
+                            )
+
+                        results_list.append(row_dict)
 
                         st.subheader(f"Model: {m_name}")
                         col_cm, col_roc = st.columns(2)
 
                         with col_cm:
-                            cm = confusion_matrix(y_test, y_pred)
-                            fig_cm, ax_cm = plt.subplots(figsize=(5, 4))
+                            cm_row_pct = (
+                                cm
+                                / np.maximum(
+                                    cm.sum(axis=1, keepdims=True), 1
+                                )
+                            ) * 100
+                            cm_all_pct = cm / max(cm.sum(), 1) * 100
+
+                            if cm_mode == "Raw Counts Only":
+                                heat_data = cm
+                                fmt = "d"
+                                annot_data = True
+                                cbar_label = "Count"
+                                cmap_name = "coolwarm"
+                            elif cm_mode == "Normalized by True Class (%)":
+                                heat_data = cm_row_pct
+                                fmt = ".1f"
+                                annot_data = True
+                                cbar_label = "Row %"
+                                cmap_name = "Reds"
+                            elif cm_mode == "Normalized Overall (%)":
+                                heat_data = cm_all_pct
+                                fmt = ".1f"
+                                annot_data = True
+                                cbar_label = "Overall %"
+                                cmap_name = "Reds"
+                            else:
+                                heat_data = cm_row_pct
+                                fmt = ""
+                                cbar_label = "Row %"
+                                cmap_name = "Reds"
+                                role_tags = (
+                                    np.array([["TN", "FP"], ["FN", "TP"]])
+                                    if cm.shape == (2, 2)
+                                    else None
+                                )
+                                annot_data = np.empty_like(cm, dtype=object)
+                                for r in range(cm.shape[0]):
+                                    for c in range(cm.shape[1]):
+                                        tag = (
+                                            f"\n({role_tags[r, c]})"
+                                            if role_tags is not None
+                                            else ""
+                                        )
+                                        annot_data[r, c] = (
+                                            f"{cm[r, c]}\n{cm_row_pct[r, c]:.1f}%{tag}"
+                                        )
+
+                            fig_cm, ax_cm = plt.subplots(figsize=(5.6, 4.4))
                             sns.heatmap(
-                                cm,
-                                annot=True,
-                                fmt="d",
-                                cmap="coolwarm",
-                                cbar=True,
+                                heat_data,
+                                annot=annot_data,
+                                fmt=fmt,
+                                cmap=cmap_name,
+                                xticklabels=class_labels,
+                                yticklabels=class_labels,
+                                cbar_kws={"label": cbar_label},
+                                linewidths=0.8,
+                                linecolor="#ffffff",
                                 ax=ax_cm,
                             )
-                            ax_cm.set_title(f"Confusion Matrix - {m_name}")
-                            ax_cm.set_xlabel("Predicted Label")
-                            ax_cm.set_ylabel("True Label")
+                            ax_cm.set_title(
+                                f"Confusion Matrix — {m_name}",
+                                fontsize=11,
+                                pad=10,
+                            )
+                            ax_cm.set_xlabel("Predicted Diagnosis")
+                            ax_cm.set_ylabel("Actual Diagnosis")
                             st.pyplot(fig_cm)
+
+                            buf_cm = io.BytesIO()
+                            fig_cm.savefig(
+                                buf_cm,
+                                format="png",
+                                dpi=300,
+                                bbox_inches="tight",
+                            )
+                            buf_cm.seek(0)
                             plt.close(fig_cm)
+
+                            if cm.shape == (2, 2):
+                                tn, fp, fn, tp = cm.ravel()
+                                sensitivity = (
+                                    tp / (tp + fn) if (tp + fn) else 0.0
+                                )
+                                specificity = (
+                                    tn / (tn + fp) if (tn + fp) else 0.0
+                                )
+                                st.caption(
+                                    f"TP: {tp} | TN: {tn} | **FN (Missed): {fn}** | FP: {fp} "
+                                    f"— Sensitivity: {sensitivity:.1%}, Specificity: {specificity:.1%}"
+                                )
+
+                            st.download_button(
+                                label=f"⬇️ Download {m_name} CM (PNG)",
+                                data=buf_cm,
+                                file_name=f"cm_{m_name.lower().replace(' ', '_')}.png",
+                                mime="image/png",
+                                key=f"dl_cm_{m_name}",
+                            )
 
                         with col_roc:
                             fig_roc, ax_roc = plt.subplots(figsize=(5.5, 4))
-                            if len(unique_classes) == 2 and y_proba is not None:
+                            if is_binary and y_proba is not None:
                                 fpr, tpr, _ = roc_curve(
                                     y_test, y_proba[:, 1]
                                 )
@@ -789,6 +1026,8 @@ with tab2:
                             "Precision",
                             "Recall",
                             "F1-Score",
+                            "CV Acc Mean",
+                            "CV F1 Mean",
                         ],
                         var_name="Metrics",
                         value_name="Score",
@@ -800,12 +1039,6 @@ with tab2:
                         x="Model",
                         y="Score",
                         hue="Metrics",
-                        palette=[
-                            "#4c72b0",
-                            "#dd8452",
-                            "#55a868",
-                            "#c44e52",
-                        ],
                         edgecolor="black",
                         ax=ax_comp,
                     )
@@ -813,11 +1046,10 @@ with tab2:
                     ax_comp.set_ylabel("Mean Score")
                     ax_comp.set_xlabel("Classifier Model")
                     ax_comp.set_title(
-                        "Comparative Performance Analysis Across ML Models",
+                        "Holdout & 5-Fold CV Performance Across ML Models",
                         fontsize=14,
                         pad=10,
                     )
-
                     st.pyplot(fig_comp)
                     plt.close(fig_comp)
 
@@ -828,24 +1060,54 @@ with tab2:
                     st.header("🏆 Best Fitted Model Selection")
 
                     best_model_row = df_results.sort_values(
-                        by=["ROC-AUC", "F1-Score"], ascending=False
+                        by=["CV ROC-AUC Mean", "CV F1 Mean", "ROC-AUC"],
+                        ascending=False,
+                        na_position="last",
                     ).iloc[0]
                     best_model_name = best_model_row["Model"]
                     st.success(
                         f"**Recommended Best Model for Your Dataset:** `{best_model_name}`\n\n"
-                        f"- **F1-Score:** `{best_model_row['F1-Score']:.4f}`\n"
-                        f"- **Accuracy:** `{best_model_row['Accuracy']:.4f}`\n"
-                        f"- **Precision:** `{best_model_row['Precision']:.4f}`\n"
-                        f"- **Recall:** `{best_model_row['Recall']:.4f}`\n"
-                        f"- **ROC-AUC Score:** `{best_model_row['ROC-AUC'] if not np.isnan(best_model_row['ROC-AUC']) else 'N/A'}`"
+                        f"- **5-Fold CV F1-Score:** `{best_model_row['CV F1 Mean']:.4f} ± {best_model_row['CV F1 SD']:.4f}`\n"
+                        f"- **5-Fold CV Accuracy:** `{best_model_row['CV Acc Mean']:.4f} ± {best_model_row['CV Acc SD']:.4f}`\n"
+                        f"- **5-Fold CV ROC-AUC:** `{best_model_row['CV ROC-AUC Mean']:.4f} ± {best_model_row['CV ROC-AUC SD']:.4f}`\n"
+                        f"- **Holdout F1-Score:** `{best_model_row['F1-Score']:.4f}`"
                     )
 
-                    st.subheader("Summary Performance Table")
+                    st.subheader("Summary Performance Table (Holdout & 5-Fold CV)")
                     st.dataframe(
                         df_results.style.highlight_max(
-                            axis=0, color="lightgreen"
+                            subset=[
+                                "Accuracy",
+                                "Precision",
+                                "Recall",
+                                "F1-Score",
+                                "ROC-AUC",
+                                "CV Acc Mean",
+                                "CV F1 Mean",
+                                "CV ROC-AUC Mean",
+                            ],
+                            axis=0,
+                            color="lightgreen",
                         )
                     )
+
+                    if cv_fold_records:
+                        folds_df = pd.DataFrame(cv_fold_records)
+                        fold_pivot = folds_df.pivot(
+                            index=["Model", "Metric"],
+                            columns="Fold",
+                            values="Score",
+                        ).reset_index()
+                        st.subheader("Per-Fold 5-Fold Cross-Validation Scores")
+                        st.dataframe(fold_pivot, use_container_width=True)
+                        st.download_button(
+                            label="⬇️ Download 5-Fold CV Scores (CSV)",
+                            data=fold_pivot.to_csv(index=False).encode(
+                                "utf-8"
+                            ),
+                            file_name="five_fold_cv_results.csv",
+                            mime="text/csv",
+                        )
 
                     # ---------------------------------------------------------
                     # 7. BATCH PREDICTIONS & CSV EXPORT
@@ -869,7 +1131,7 @@ with tab2:
                         preds
                     )
 
-                    if probs is not None and len(unique_classes) == 2:
+                    if probs is not None and is_binary:
                         results_df["Positive Class Probability (%)"] = (
                             np.round(probs[:, 1] * 100, 2)
                         )
