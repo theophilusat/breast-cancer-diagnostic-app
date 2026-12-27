@@ -170,25 +170,19 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-from pathlib import Path
-
-BASE_DIR = Path(__file__).resolve().parent
-
 
 @st.cache_resource
 def load_assets():
-    model = joblib.load(BASE_DIR / "breast_cancer_model.pkl")
-    scaler = joblib.load(BASE_DIR / "scaler.pkl")
-    feature_cols = list(joblib.load(BASE_DIR / "feature_columns.pkl"))
+    model = joblib.load("breast_cancer_model.pkl")
+    scaler = joblib.load("scaler.pkl")
+    feature_cols = joblib.load("feature_columns.pkl")
     return model, scaler, feature_cols
 
 
 try:
     default_model, default_scaler, feature_cols = load_assets()
-    artifact_load_error = None
-except Exception as exc:
+except Exception:
     default_model, default_scaler, feature_cols = None, None, []
-    artifact_load_error = exc
 
 # Application Navigation Tabs
 tab1, tab2, = st.tabs(
@@ -220,7 +214,6 @@ with tab1:
     st.write(
         "Fill out the clinical parameters below to generate a single diagnostic prediction."
     )
-
     with st.form("patient_data_form"):
         col1, col2 = st.columns(2)
 
@@ -239,14 +232,18 @@ with tab1:
             metastasis = st.selectbox(
                 "Metastasis Status",
                 options=[0, 1],
-                format_func=lambda x: "Present (1)" if x == 1 else "Absent (0)",
+                format_func=lambda x: (
+                    "Present (1)" if x == 1 else "Absent (0)"
+                ),
             )
 
         with col2:
             history = st.selectbox(
                 "Family History",
                 options=[0, 1],
-                format_func=lambda x: "Positive (1)" if x == 1 else "Negative (0)",
+                format_func=lambda x: (
+                    "Positive (1)" if x == 1 else "Negative (0)"
+                ),
             )
             menopause = st.selectbox(
                 "Menopause Status",
@@ -264,152 +261,113 @@ with tab1:
                 ],
             )
 
-        submit_button = st.form_submit_button(label="⚡ Run Diagnostic Analysis")
+        submit_button = st.form_submit_button(
+            label="⚡ Run Diagnostic Analysis"
+        )
 
     if submit_button:
-        active_model = (
-            default_model
-            if default_model is not None
-            else st.session_state.get("trained_model")
-        )
-        active_scaler = (
-            default_scaler
-            if default_scaler is not None
-            else st.session_state.get("trained_scaler")
-        )
-        active_cols = (
-            feature_cols
-            if feature_cols
-            else st.session_state.get("feature_cols", [])
-        )
+        active_model = default_model if default_model is not None else st.session_state.get("trained_model")
+        active_scaler = default_scaler if default_scaler is not None else st.session_state.get("trained_scaler")
+        active_cols = feature_cols if feature_cols else st.session_state.get("feature_cols", [])
 
-        load_err = globals().get("artifact_load_error")
         if active_model is None or not active_cols:
-            if load_err is not None:
-                st.error("Failed to load model artifacts:")
-                st.exception(load_err)
-            else:
-                st.error(
-                    "Pre-trained model artifacts not found. Add breast_cancer_model.pkl, scaler.pkl, and feature_columns.pkl to the app directory, or train/save a model in Tab 2."
-                )
-            st.stop()
-
-        # Build feature row aligned to feature_columns.pkl
-        row = {col: 0.0 for col in active_cols}
-        base_values = {
-            "Age": float(age),
-            "Tumor Size (cm)": float(tumor_size),
-            "Inv-Nodes": float(inv_nodes),
-            "Metastasis": float(metastasis),
-            "History": float(history),
-            "Menopause": float(menopause),
-        }
-        for k, v in base_values.items():
-            if k in row:
-                row[k] = v
-
-        for col in active_cols:
-            col_clean = col.strip()
-            if col_clean.startswith("Breast_"):
-                side = col_clean.replace("Breast_", "", 1).strip()
-                row[col] = 1.0 if breast_side.lower() == side.lower() else 0.0
-            elif col_clean.startswith("Breast Quadrant_"):
-                quad = col_clean.replace("Breast Quadrant_", "", 1).strip()
-                row[col] = 1.0 if quadrant.lower() == quad.lower() else 0.0
-
-        df_input = pd.DataFrame([row], columns=active_cols).apply(
-            pd.to_numeric, errors="coerce"
-        ).fillna(0.0)
-
-        # Safe scaling (skips scaler if feature count doesn't match)
-        X_infer = df_input.values
-        if active_scaler is not None:
-            expected_n = getattr(active_scaler, "n_features_in_", df_input.shape[1])
-            if expected_n == df_input.shape[1]:
-                try:
-                    X_infer = active_scaler.transform(df_input)
-                except Exception:
-                    X_infer = df_input.values
-
-        try:
-            raw_pred = active_model.predict(X_infer)[0]
-        except Exception as pred_err:
-            # Retry with DataFrame if model expects feature names
-            try:
-                raw_pred = active_model.predict(df_input)[0]
-            except Exception:
-                st.error("Prediction failed:")
-                st.exception(pred_err)
-                st.stop()
-
-        prediction = int(raw_pred) if np.ndim(raw_pred) == 0 else int(raw_pred[0])
-
-        if hasattr(active_model, "predict_proba"):
-            try:
-                proba_arr = np.asarray(
-                    active_model.predict_proba(X_infer)[0], dtype=float
-                )
-            except Exception:
-                proba_arr = np.asarray(
-                    active_model.predict_proba(df_input)[0], dtype=float
-                )
-
-            classes = getattr(active_model, "classes_", None)
-            if classes is not None and len(classes) == len(proba_arr):
-                prob_map = {int(c): float(p) for c, p in zip(classes, proba_arr)}
-                benign_prob = prob_map.get(0, 0.0)
-                malignant_prob = prob_map.get(1, 0.0)
-            else:
-                benign_prob = float(proba_arr[0]) if len(proba_arr) > 0 else 0.0
-                malignant_prob = float(proba_arr[1]) if len(proba_arr) > 1 else 0.0
-            confidence = max(benign_prob, malignant_prob)
+            st.error(
+                "Pre-trained model artifacts not found. Add breast_cancer_model.pkl, scaler.pkl, and feature_columns.pkl to the app directory, or train/save a model in Tab 2."
+            )
         else:
-            malignant_prob = 1.0 if prediction == 1 else 0.0
-            benign_prob = 1.0 - malignant_prob
-            confidence = 1.0
+            input_dict = {
+                "Age": [age],
+                "Tumor Size (cm)": [tumor_size],
+                "Inv-Nodes": [inv_nodes],
+                "Metastasis": [metastasis],
+                "History": [history],
+                "Menopause": [menopause],
+            }
+            df_input = pd.DataFrame(input_dict)
 
-        result_text = "MALIGNANT" if prediction == 1 else "BENIGN"
-        card_class = (
-            "diagnostic-card-malignant"
-            if prediction == 1
-            else "diagnostic-card-benign"
-        )
-        val_class = (
-            "metric-value-malignant"
-            if prediction == 1
-            else "metric-value-benign"
-        )
+            for col in active_cols:
+                if col.startswith("Breast_"):
+                    side = col.replace("Breast_", "", 1).strip()
+                    df_input[col] = 1.0 if breast_side == side else 0.0
+                elif col.startswith("Breast Quadrant_"):
+                    quad = col.replace("Breast Quadrant_", "", 1).strip()
+                    df_input[col] = 1.0 if quadrant == quad else 0.0
+                elif col not in df_input.columns:
+                    df_input[col] = 0.0
 
-        st.markdown("---")
-        st.markdown("### 📊 Diagnostic Output")
-
-        m_col1, m_col2 = st.columns(2)
-        with m_col1:
-            st.markdown(
-                f"""
-                <div class="{card_class}">
-                    <div class="metric-title">Predicted Diagnosis</div>
-                    <div class="{val_class}">{result_text}</div>
-                </div>
-                """,
-                unsafe_allow_html=True,
+            df_input = (
+                df_input[active_cols]
+                .apply(pd.to_numeric, errors="coerce")
+                .fillna(0.0)
             )
 
-        with m_col2:
-            st.markdown(
-                f"""
-                <div class="{card_class}">
-                    <div class="metric-title">Confidence Score</div>
-                    <div class="{val_class}">{confidence * 100:.1f}%</div>
-                </div>
-                """,
-                unsafe_allow_html=True,
+            X_infer = (
+                active_scaler.transform(df_input)
+                if active_scaler is not None
+                else df_input.values
             )
 
-        st.write("")
-        res_col1, res_col2 = st.columns(2)
-        res_col1.metric("Benign Probability", f"{benign_prob * 100:.1f}%")
-        res_col2.metric("Malignant Probability", f"{malignant_prob * 100:.1f}%")
+            raw_pred = active_model.predict(X_infer)[0]
+            prediction = int(raw_pred) if np.ndim(raw_pred) == 0 else int(raw_pred[0])
+
+            if hasattr(active_model, "predict_proba"):
+                proba_arr = np.asarray(active_model.predict_proba(X_infer)[0], dtype=float)
+                classes = getattr(active_model, "classes_", None)
+                if classes is not None and len(classes) == len(proba_arr):
+                    prob_map = {int(c): float(p) for c, p in zip(classes, proba_arr)}
+                    benign_prob = prob_map.get(0, 0.0)
+                    malignant_prob = prob_map.get(1, 0.0)
+                else:
+                    benign_prob = float(proba_arr[0]) if len(proba_arr) > 0 else 0.0
+                    malignant_prob = float(proba_arr[1]) if len(proba_arr) > 1 else 0.0
+                confidence = max(benign_prob, malignant_prob)
+            else:
+                malignant_prob = 1.0 if prediction == 1 else 0.0
+                benign_prob = 1.0 - malignant_prob
+                confidence = 1.0
+
+            result_text = "MALIGNANT" if prediction == 1 else "BENIGN"
+            card_class = (
+                "diagnostic-card-malignant"
+                if prediction == 1
+                else "diagnostic-card-benign"
+            )
+            val_class = (
+                "metric-value-malignant"
+                if prediction == 1
+                else "metric-value-benign"
+            )
+
+            st.markdown("---")
+            st.markdown("### 📊 Diagnostic Output")
+
+            m_col1, m_col2 = st.columns(2)
+            with m_col1:
+                st.markdown(
+                    f"""
+                    <div class="{card_class}">
+                        <div class="metric-title">Predicted Diagnosis</div>
+                        <div class="{val_class}">{result_text}</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
+            with m_col2:
+                st.markdown(
+                    f"""
+                    <div class="{card_class}">
+                        <div class="metric-title">Confidence Score</div>
+                        <div class="{val_class}">{confidence * 100:.1f}%</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
+            st.write("")
+            res_col1, res_col2 = st.columns(2)
+            res_col1.metric("Benign Probability", f"{benign_prob * 100:.1f}%")
+            res_col2.metric("Malignant Probability", f"{malignant_prob * 100:.1f}%")
 # =========================================================
 # TAB 2: BATCH DATASET PREDICTION & MODEL COMPARISON
 # =========================================================
